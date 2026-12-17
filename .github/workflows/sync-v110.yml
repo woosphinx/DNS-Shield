@@ -38,16 +38,4 @@ jobs:
           SHA="$(git rev-parse HEAD)"
           echo "release target $SHA"
           ls -la /tmp/bundle/assets
-          gh release create v1.1.0 \
-            --target "$SHA" \
-            --title "DNS Shield v1.1.0 — 多语言界面与启动自动更新" \
-            --notes "## 更新内容
-
-- 新增启动自动检查更新：发现新版本时弹窗提示，确认后自动下载并覆盖当前程序，重启后生效。
-- 界面支持简体中文、繁體中文（香港）、English、Français、Español 五种语言，并同步提供对应语言 README。
-- 后续版本将通过 GitHub Releases 自动推送更新。
-
-下载后请确保 DNSShield.exe 与 WebView2Loader.dll 放在同一文件夹。" \
-            "/tmp/bundle/assets/DNSShield.exe#DNSShield.exe" \
-            "/tmp/bundle/assets/WebView2Loader.dll#WebView2Loader.dll" \
-            "/tmp/bundle/assets/DNSShield-v1.1.0-windows-x64.zip#DNSShield-v1.1.0-windows-x64.zip"
+          gh release create v1.1.0 --target "$SHA" --title "DNS Shield v1.1.0 — 多语言界面与启动自动更新" --notes "新增启动自动检查更新：发现新版本时弹窗提示，确认后自动下载并覆盖当前程序，重启后生效。界面支持简体中文、繁體中文（香港）、English、Français、Español 五种语言。下载后请确保 DNSShield.exe 与 WebView2Loader.dll 放在同一文件夹。" "/tmp/bundle/assets/DNSShield.exe#DNSShield.exe" "/tmp/bundle/assets/WebView2Loader.dll#WebView2Loader.dll" "/tmp/bundle/assets/DNSShield-v1.1.0-windows-x64.zip#DNSShield-v1.1.0-windows-x64.zip"
