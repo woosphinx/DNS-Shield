@@ -128,6 +128,13 @@ Le test vérifie point par point :
 - Menu contextuel : changer de fournisseur, lancer un test de vitesse, un test de fuite, restaurer le DNS ou quitter.
 - Des bulles d'état informent pendant les changements (bascule / vérification / connecté / cause de l'échec).
 
+### Mises à jour automatiques
+
+- À chaque démarrage, DNS Shield vérifie en arrière-plan sur GitHub Releases si une version plus récente est disponible et vous propose de l'installer.
+- Après votre accord, elle télécharge la mise à jour, vérifie que le fichier est bien un programme Windows valide et remplace le programme en cours d'exécution tout en conservant une copie de l'ancienne version.
+- Une fois le remplacement terminé, vous pouvez choisir **Redémarrer maintenant** pour fermer et rouvrir DNS Shield immédiatement, ou **Plus tard** pour profiter de la nouvelle version au prochain lancement.
+- La vérification ne demande que les informations de version à GitHub et n'envoie ni vos réglages ni votre historique d'utilisation.
+
 ---
 
 ## Captures d'écran
@@ -198,7 +205,7 @@ Cliquez sur **Revenir en DHCP**, terminez la connexion et vérifiez qu'Internet 
 Le DNS sécurisé du navigateur ne concerne que ce navigateur. DNS Shield configure le DNS chiffré au niveau de Windows : toutes les applications (WeChat, jeux, outils en ligne de commande…) sont couvertes.
 
 **L'application envoie-t-elle mes données quelque part ?**
-Non. Il n'existe aucun serveur de l'auteur : réglages et journaux restent sur votre PC (par défaut `%APPDATA%\DnsShield`). Les requêtes DNS vont directement au fournisseur que vous avez choisi.
+Non. Il n'existe aucun serveur de l'auteur : réglages et journaux restent sur votre PC (par défaut `%APPDATA%\DnsShield`). Les requêtes DNS vont directement au fournisseur que vous avez choisi. Au démarrage, la recherche de mise à jour interroge uniquement les informations de version de GitHub et n'envoie ni vos réglages ni votre historique d'utilisation.
 
 **Comment désinstaller complètement ?**
 Désactivez le DNS chiffré dans l'application et restaurez le DNS d'origine, désactivez le démarrage avec Windows, quittez le programme puis supprimez son dossier. Vous pouvez aussi supprimer `%APPDATA%\DnsShield`.
@@ -228,9 +235,14 @@ Détails d'architecture, arborescence, options en ligne de commande et notes de 
 
 ## Version
 
+**v1.1.0** (2026-12-18) — ajoute les cinq langues d'interface et les mises à jour automatiques.
+
+- L'interface est disponible en chinois simplifié, chinois traditionnel (Hong Kong), anglais, français et espagnol, avec les README correspondants.
+- Au démarrage, l'application vérifie s'il existe une nouvelle version sur GitHub ; après confirmation, elle la télécharge, remplace le programme actuel et permet de redémarrer DNS Shield pour l'appliquer.
+
 **v1.0.0** (2026-12-17) — première version publique.
 
-Toutes les fonctions principales sont incluses : 10 fournisseurs DNS chiffrés, test de vitesse et sélection automatique, DNS chiffré système Windows 11, redirection DNS locale avec proxy local, test de fuite, diagnostics réseau, secours d'urgence et aide aux portails captifs, démarrage avec Windows, icône de notification et messages d'état. L'interface multilingue et les README traduits ont été ajoutés après cette première version.
+Toutes les fonctions principales sont incluses : 10 fournisseurs DNS chiffrés, test de vitesse et sélection automatique, DNS chiffré système Windows 11, redirection DNS locale avec proxy local, test de fuite, diagnostics réseau, secours d'urgence et aide aux portails captifs, démarrage avec Windows, icône de notification et messages d'état.
 
 ---
 

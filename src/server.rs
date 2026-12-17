@@ -446,6 +446,18 @@ fn route_api(ctx: &ServerCtx, req: &Request, json_ct: &str) -> (u16, String, Vec
             }
         }
         ("POST", "/api/show_window") => (200, json_ct.to_string(), json_bytes(&core.show_window()), None),
+        ("GET", "/api/update") => (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "update": crate::update::status()})), None),
+        ("POST", "/api/update/check") => (200, json_ct.to_string(), json_bytes(&crate::update::check_now()), None),
+        ("POST", "/api/update/download") => (200, json_ct.to_string(), json_bytes(&crate::update::download_and_install()), None),
+        ("POST", "/api/update/restart") => {
+            let core_for_restart = core.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(350));
+                core_for_restart.shutdown_cleanup();
+                crate::update::restart_and_exit();
+            });
+            (200, json_ct.to_string(), json_bytes(&json!({"ok": true})), None)
+        }
         _ => (404, json_ct.to_string(), json_bytes(&json!({"ok": false, "error": "未找到该接口"})), None),
     }
 }

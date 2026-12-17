@@ -652,7 +652,9 @@ impl Core {
         let autostart_json = self.autostart(false);
         let inner = self.inner.lock();
         let local_json = self.local_proxy_json(inner.store.state(), &info);
-        Self::public_state_locked(&inner, self.backend.as_ref(), local_json, autostart_json, &self.log_file, &self.data_dir.to_string_lossy())
+        let mut state = Self::public_state_locked(&inner, self.backend.as_ref(), local_json, autostart_json, &self.log_file, &self.data_dir.to_string_lossy());
+        state["update"] = crate::update::status();
+        state
     }
 
     /// 读开机启动状态。fresh=true 时强制重新向 Windows 查询（GET /api/autostart 用）。

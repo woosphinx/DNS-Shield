@@ -42,6 +42,10 @@
     regionInfo: null,
     regionLoading: false,
     collapsed: { proxy: false, localdns: false },
+    updatePrompted: '',
+    updateReadyPrompted: '',
+    updateDownloading: false,
+    lastUpdateStage: '',
   };
   let S = null;
 
@@ -363,7 +367,7 @@
     $('#sideStatus').innerHTML = '<div class="side-status-head"><span class="status-dot ' + dot + '"></span><span>' + esc(title) + '</span></div>' +
       '<div class="side-status-text">' + esc(text) + '</div>';
     const foot = document.querySelector('.side-foot');
-    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.0.0';
+    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.1.0';
     if (foot) foot.textContent = S.meta && S.meta.simulated ? ('v' + ver + T(' · 演示模式')) : ('v' + ver + ' · ' + (isLocalMode() ? T('本地 DNS 转发') : T('系统级 DoH')));
   }
 
@@ -867,7 +871,7 @@
       [T('当前状态'), esc(stateText)],
       [T('数据目录'), '<span class="sys-value mono">' + esc(meta.data_dir || '—') + '</span>'],
       [T('日志文件'), '<span class="sys-value mono">' + esc(meta.log_file || T('没有记录')) + '</span>'],
-      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.0.0')],
+      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.1.0')],
     ].map((row) => '<div class="sys-row"><span class="sys-label">' + row[0] + '</span><span class="sys-value">' + row[1] + '</span></div>').join('');
 
     const actions = [];
@@ -1829,15 +1833,92 @@
     ui.polling = true;
     try {
       const res = await api('/api/state');
+      if (res && res.update) handleUpdate(res.update);
       if (res && typeof res.revision === 'number' && S && res.revision !== S.revision) {
         S = res;
         seedProxyForm(false);
         if (ui.sort === 'latency' && !hasResults()) ui.sort = 'default';
         render();
         if (S.leak_report && S.leak_report.stale && !ui.busy) scheduleAutoLeakCheck(200);
+      } else if (res && res.update && S) {
+        S.update = res.update;
       }
     } catch (err) { /* 忽略瞬时轮询错误，下次继续 */ }
     finally { ui.polling = false; }
+  }
+
+  /* ------------------------------------------------------------ 自动更新 */
+  function showUpdateRestart(version) {
+    const ver = version || '';
+    if (ui.updateReadyPrompted === ver) return;
+    ui.updateReadyPrompted = ver;
+    ui.updateDownloading = false;
+    ui.overlay = {
+      type: 'confirm',
+      icon: 'check',
+      title: T('更新已安装，重启后生效'),
+      desc: T('新版本 ') + 'v' + ver + T(' 已经下载并覆盖当前程序。现在重启 DNS Shield 吗？'),
+      confirmLabel: T('立即重启'),
+      cancelLabel: T('稍后'),
+      onConfirm: restartUpdate,
+    };
+    renderOverlay();
+  }
+
+  function handleUpdate(u) {
+    if (!u || !u.stage) return;
+    if (S) S.update = u;
+    const stage = String(u.stage);
+    if (stage === 'available' && u.latest) {
+      if (ui.updatePrompted === u.latest) return;
+      ui.updatePrompted = u.latest;
+      ui.overlay = {
+        type: 'confirm',
+        icon: 'refresh',
+        title: T('发现新版本 ') + 'v' + u.latest,
+        desc: T('新版本已经发布，现在下载并自动替换当前程序吗？安装完成后需要重启 DNS Shield 才会生效。'),
+        confirmLabel: T('立即更新'),
+        cancelLabel: T('稍后'),
+        onConfirm: downloadUpdate,
+      };
+      renderOverlay();
+    } else if (stage === 'downloading') {
+      if (!ui.updateDownloading) {
+        ui.updateDownloading = true;
+        ui.overlay = { type: 'loading', title: T('正在下载新版本…'), desc: T('下载完成后会自动替换当前程序，请稍候。') };
+        renderOverlay();
+      }
+    } else if (stage === 'ready' && u.latest) {
+      showUpdateRestart(u.latest);
+    }
+    ui.lastUpdateStage = stage;
+  }
+
+  async function downloadUpdate() {
+    ui.updateDownloading = true;
+    ui.overlay = { type: 'loading', title: T('正在下载新版本…'), desc: T('下载完成后会自动替换当前程序，请稍候。') };
+    renderOverlay();
+    try {
+      const res = await api('/api/update/download', { method: 'POST', body: {} });
+      if (res && res.ok && res.update) {
+        S.update = res.update;
+        showUpdateRestart(res.update.latest || '');
+      } else {
+        ui.updateDownloading = false;
+        ui.overlay = { type: 'notice', icon: 'alert', title: T('更新失败'), desc: (res && res.error) ? res.error : T('下载或安装更新时出了问题，请稍后重试。') };
+        renderOverlay();
+      }
+    } catch (err) {
+      ui.updateDownloading = false;
+      ui.overlay = { type: 'notice', icon: 'alert', title: T('更新失败'), desc: err.message || T('下载或安装更新时出了问题，请稍后重试。') };
+      renderOverlay();
+    }
+  }
+
+  async function restartUpdate() {
+    ui.overlay = { type: 'loading', title: T('正在重启…'), desc: T('DNS Shield 正在重新启动，请稍候。') };
+    renderOverlay();
+    try { await api('/api/update/restart', { method: 'POST', body: {} }); } catch (err) { /* 程序退出时连接会断开 */ }
   }
 
   /* ------------------------------------------------------------ 启动与事件 */
@@ -1850,6 +1931,7 @@
       if (ui.page === 'speed' && hasResults()) ui.sort = 'latency';
       ui.overlay = null;
       render();
+      handleUpdate(S.update);
       loadRegionInfo(false);
       scheduleAutoLeakCheck(250);
     } catch (err) {

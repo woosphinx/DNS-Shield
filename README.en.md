@@ -128,6 +128,13 @@ Leak Check verifies, item by item:
 - Tray menu lets you switch DNS providers, run a speed test, run Leak Check, restore DNS, or quit.
 - Status balloons keep you informed during switching (switching / verifying / connected / failure reason), so clicks never feel like they did nothing.
 
+### Automatic updates
+
+- On every launch, DNS Shield checks GitHub Releases in the background for a newer version and prompts you when one is available.
+- Once you confirm, it downloads the update, checks that the file is a valid Windows program, and replaces the running program in place while keeping a backup of the previous build.
+- When the replacement is complete, it offers to restart: choose **Restart now** to close and reopen DNS Shield straight away, or **Later** to use the new version the next time you start the app.
+- The update check only requests release information from GitHub and never uploads your settings or usage history.
+
 ---
 
 ## Screenshots
@@ -198,7 +205,7 @@ Click **Reset to DHCP**, complete the login and confirm you're online, then come
 Browser Secure DNS only covers that browser. DNS Shield configures Windows system-level encrypted DNS, so lookups from every app — WeChat, games, command-line tools — are encrypted too.
 
 **Does it upload my data?**
-No. There is no author-operated server. Settings and logs stay on your PC (default `%APPDATA%\DnsShield`). DNS queries go directly to the provider you selected, just like any other DNS lookup.
+No. There is no author-operated server. Settings and logs stay on your PC (default `%APPDATA%\DnsShield`). DNS queries go directly to the provider you selected, just like any other DNS lookup. The startup update check only requests release information from GitHub and does not upload your settings or usage history.
 
 **How do I completely uninstall it?**
 Turn off encrypted DNS in the app and restore your original DNS, disable Start with Windows, quit the app, and delete its folder. You can also delete `%APPDATA%\DnsShield`.
@@ -228,9 +235,14 @@ For architecture, project layout, command-line flags, and development notes, see
 
 ## Version
 
+**v1.1.0** (2026-12-18) — adds five interface languages and automatic updates.
+
+- The interface is available in Simplified Chinese, Traditional Chinese (Hong Kong), English, French, and Spanish, with matching READMEs.
+- Checks GitHub for a new release at startup; after you confirm, it downloads and replaces the current program and can restart DNS Shield to apply the update.
+
 **v1.0.0** (2026-12-17) — first public release.
 
-Includes all core features: 10 encrypted DNS providers, speed test and auto-selection, Windows 11 system-level encrypted DNS, Local DNS Forwarding with local proxy support, Leak Check, network diagnostics, emergency recovery and captive-portal help, launch at login, tray integration, and status notifications. Multilingual interface and READMEs were added after the initial release.
+Includes all core features: 10 encrypted DNS providers, speed test and auto-selection, Windows 11 system-level encrypted DNS, Local DNS Forwarding with local proxy support, Leak Check, network diagnostics, emergency recovery and captive-portal help, launch at login, tray integration, and status notifications.
 
 ---
 

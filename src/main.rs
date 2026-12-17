@@ -21,6 +21,7 @@ mod ps_scripts;
 mod server;
 mod store;
 mod system_backend;
+mod update;
 mod util;
 
 use core::Core;
@@ -28,7 +29,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 #[derive(Default)]
 struct Args {
@@ -338,6 +339,9 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
     });
     let _ = std::fs::write(paths::runtime_file(&data_dir), rt.to_string());
     logging::log_line(&log_file, "INFO", "server", &format!("本地控制台已启动：http://127.0.0.1:{}/", handle.port));
+
+    // 启动后后台检查 GitHub 最新版本；有新版本时前端会提示更新。
+    update::start_auto_check();
 
     let window_enabled = !args.no_window && !args.serve;
     if window_enabled {
