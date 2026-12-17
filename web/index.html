@@ -41,38 +41,38 @@
         <img class="brand-mark" src="/favicon.svg" alt="" width="42" height="42">
         <div class="brand-text">
           <div class="brand-name">DNS Shield</div>
-          <div class="brand-sub">加密 DNS 设置工具</div>
+          <div class="brand-sub" data-i18n="加密 DNS 设置工具">加密 DNS 设置工具</div>
         </div>
       </div>
 
-      <nav class="nav" aria-label="主导航">
-        <div class="nav-label">控制台</div>
+      <nav class="nav" aria-label="主导航" data-i18n-title="主导航">
+        <div class="nav-label" data-i18n="控制台">控制台</div>
         <button class="nav-item is-active" type="button" data-action="nav" data-page="dns">
           <svg class="ico nav-ico"><use href="#i-shield"></use></svg>
-          <span class="nav-text">DNS 设置</span>
+          <span class="nav-text" data-i18n="DNS 设置">DNS 设置</span>
         </button>
         <button class="nav-item" type="button" data-action="nav" data-page="speed">
           <svg class="ico nav-ico"><use href="#i-gauge"></use></svg>
-          <span class="nav-text">测速</span>
+          <span class="nav-text" data-i18n="测速">测速</span>
         </button>
         <button class="nav-item" type="button" data-action="nav" data-page="leak">
           <svg class="ico nav-ico"><use href="#i-scan"></use></svg>
-          <span class="nav-text">泄露检测</span>
+          <span class="nav-text" data-i18n="泄露检测">泄露检测</span>
         </button>
         <button class="nav-item" type="button" data-action="nav" data-page="proxy">
           <svg class="ico nav-ico"><use href="#i-route"></use></svg>
-          <span class="nav-text">代理与诊断</span>
+          <span class="nav-text" data-i18n="代理与诊断">代理与诊断</span>
         </button>
         <button class="nav-item" type="button" data-action="nav" data-page="guide">
           <svg class="ico nav-ico"><use href="#i-book"></use></svg>
-          <span class="nav-text">使用说明</span>
+          <span class="nav-text" data-i18n="使用说明">使用说明</span>
         </button>
       </nav>
 
       <div class="sidebar-spacer"></div>
       <div class="side-status" id="sideStatus">
-        <div class="side-status-head"><span class="status-dot"></span><span>正在读取状态…</span></div>
-        <div class="side-status-text">请稍候</div>
+        <div class="side-status-head"><span class="status-dot"></span><span data-i18n="正在读取状态…">正在读取状态…</span></div>
+        <div class="side-status-text" data-i18n="请稍候">请稍候</div>
       </div>
       <div class="side-foot">v1.0.0 · 系统级 DoH</div>
     </aside>
@@ -80,20 +80,27 @@
     <main class="main" id="mainScroll">
       <header class="topbar">
         <div class="topbar-title">
-          <h1 id="pageTitle">DNS 选择</h1>
-          <p id="pageSubtitle">选择一个加密 DNS 服务商，让域名查询走加密连接</p>
+          <h1 id="pageTitle" data-i18n="DNS 选择">DNS 选择</h1>
+          <p id="pageSubtitle" data-i18n="选择一个加密 DNS 服务商，让域名查询走加密连接">选择一个加密 DNS 服务商，让域名查询走加密连接</p>
         </div>
         <div class="topbar-actions">
+          <div class="lang-picker" id="langPicker">
+            <button class="lang-btn" type="button" id="langBtn" aria-haspopup="listbox" aria-expanded="false" aria-label="Language">
+              <span class="lang-flag"></span><span class="lang-label">简体中文</span>
+              <svg class="ico lang-caret" aria-hidden="true"><use href="#i-chevron"></use></svg>
+            </button>
+            <div class="lang-menu" id="langMenu" role="listbox" hidden></div>
+          </div>
           <div class="net-chip" id="netChip">
             <svg class="ico"><use href="#i-wifi"></use></svg>
-            <span>正在检测网络…</span>
+            <span data-i18n="正在检测网络…">正在检测网络…</span>
           </div>
-          <button class="icon-btn" type="button" id="refreshBtn" data-action="refresh" title="刷新状态" aria-label="刷新状态">
+          <button class="icon-btn" type="button" id="refreshBtn" data-action="refresh" title="刷新状态" aria-label="刷新状态" data-i18n-title="刷新状态">
             <svg class="ico"><use href="#i-refresh"></use></svg>
           </button>
           <button class="btn btn-primary" type="button" id="testBtn" data-action="test">
             <svg class="ico"><use href="#i-bolt"></use></svg>
-            <span id="testBtnText">测速</span>
+            <span id="testBtnText" data-i18n="测速">测速</span>
           </button>
         </div>
       </header>
@@ -104,8 +111,8 @@
         <div class="boot-card">
           <div class="spinner spinner-sm"></div>
           <div>
-            <div class="boot-title">正在读取当前网络设置…</div>
-            <div class="boot-sub">需要读取 Windows 的网卡和 DNS 信息，通常 1 到 2 秒</div>
+            <div class="boot-title" data-i18n="正在读取当前网络设置…">正在读取当前网络设置…</div>
+            <div class="boot-sub" data-i18n="需要读取 Windows 的网卡和 DNS 信息，通常 1 到 2 秒">需要读取 Windows 的网卡和 DNS 信息，通常 1 到 2 秒</div>
           </div>
         </div>
       </section>
@@ -119,6 +126,7 @@
   <div class="overlay" id="overlay" aria-hidden="true"></div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
+  <script src="/i18n.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

@@ -13,6 +13,7 @@ use std::time::Duration;
 const INDEX_HTML: &[u8] = include_bytes!("../web/index.html");
 const STYLE_CSS: &[u8] = include_bytes!("../web/style.css");
 const APP_JS: &[u8] = include_bytes!("../web/app.js");
+const I18N_JS: &[u8] = include_bytes!("../web/i18n.js");
 const FAVICON_SVG: &[u8] = include_bytes!("../web/favicon.svg");
 const FAVICON_ICO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon.ico"));
 
@@ -329,7 +330,7 @@ fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String
                 let body = if req.method == "HEAD" { Vec::new() } else { INDEX_HTML.to_vec() };
                 return (200, "text/html; charset=utf-8".to_string(), body, Some(cookie));
             }
-            "/style.css" | "/app.js" | "/favicon.svg" | "/favicon.ico" => {
+            "/style.css" | "/app.js" | "/i18n.js" | "/favicon.svg" | "/favicon.ico" => {
                 if req.path != "/favicon.ico" {
                     let token_ok = token_from_request(ctx, req).map(|t| t == ctx.token).unwrap_or(false);
                     if !token_ok {
@@ -339,6 +340,7 @@ fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String
                 let (ct, data): (&str, &[u8]) = match req.path.as_str() {
                     "/style.css" => ("text/css; charset=utf-8", STYLE_CSS),
                     "/app.js" => ("application/javascript; charset=utf-8", APP_JS),
+                    "/i18n.js" => ("application/javascript; charset=utf-8", I18N_JS),
                     "/favicon.svg" => ("image/svg+xml", FAVICON_SVG),
                     _ => ("image/x-icon", FAVICON_ICO),
                 };

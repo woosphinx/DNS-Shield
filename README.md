@@ -1,5 +1,7 @@
 # DNS Shield — Windows 11 加密 DNS（DoH）与 DNS 泄露检测工具
 
+**简体中文** | [English](README.en.md) | [Français](README.fr.md) | [Español](README.es.md) | [繁體中文（香港）](README.zh-TW.md)
+
 **让你的 Windows 上网记录不再被人「看见」。一个开关，给整台电脑的域名查询加上锁。**
 
 ![DNS Shield 主界面](docs/screenshots/01-home.png)
@@ -51,6 +53,10 @@
 ---
 
 ## 功能一览
+
+### 五种界面语言
+
+右上角一键切换简体中文、繁體中文（香港）、English、Français、Español，选择会自动记住。切换语言不需要重启，界面文案和提示会按对应语言重新显示；专业术语保留各家服务商的原名，不强行翻译。
 
 ### 10 家加密 DNS，国内境外都有
 
