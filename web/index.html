@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>DNS Shield · 加密 DNS 控制台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.2 2.8v5.3c0 4.5-3 8.2-7.2 9.9-4.2-1.7-7.2-5.4-7.2-9.9V5.8L12 3z"/><path d="M8.7 12.1l2.3 2.3 4.4-4.6"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.5 17.5a8.5 8.5 0 1115 0"/><path d="M12 14l4.2-4.2"/><circle cx="12" cy="14" r="1.4"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 016.5 3H19v15H6.5A1.5 1.5 0 005 19.5v-15z"/><path d="M5 19.5A1.5 1.5 0 006.5 21H19v-3"/><path d="M9 7.5h6M9 11h4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 10-2.1 6.4"/><path d="M20 5.5v6h-6"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5L5 13.5h6l-1 8 8.5-11.5h-6.2L13 2.5z"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/><path d="M12 14.6v2"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.3 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.3-3.6-8.5S9.6 5.9 12 3.5z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.3 4.3L19 6.8"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 15.5H3L12 4z"/><path d="M12 9.5v4.2M12 16.6v.2"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 7.7v.2"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M3.5 9.5a12 12 0 0117 0"/><path d="M6.5 12.8a7.8 7.8 0 0111 0"/><path d="M9.5 16a3.6 3.6 0 015 0"/><path d="M12 18.8v.2"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13.5M13 6.5l5.5 5.5-5.5 5.5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9.5 6l6 6-6 6"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M7 6.5a8 8 0 1010 0"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 4.5v5h5"/><path d="M4.9 9.5a8 8 0 111.3 8.2"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 7h9M4 12h6M4 17h4"/><path d="M17 5v14M14 16l3 3 3-3"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="2"/><rect x="4" y="13.5" width="16" height="6" rx="2"/><path d="M7.5 7.5h.2M7.5 16.5h.2"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 00-2 2v12a2 2 0 002 2h4"/><path d="M14.5 8l4 4-4 4M9.5 12h9"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M12 3l7.2 2.8v5.3c0 4.5-3 8.2-7.2 9.9-4.2-1.7-7.2-5.4-7.2-9.9V5.8L12 3z"/><circle cx="11.2" cy="11.4" r="3"/><path d="M13.6 13.8l2.9 2.9"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H14a4 4 0 000-8h-4a4 4 0 010-8"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol>
+  </svg>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-mark" src="/favicon.svg" alt="" width="42" height="42">
+        <div class="brand-text">
+          <div class="brand-name">DNS Shield</div>
+          <div class="brand-sub">加密 DNS 设置工具</div>
+        </div>
+      </div>
+
+      <nav class="nav" aria-label="主导航">
+        <div class="nav-label">控制台</div>
+        <button class="nav-item is-active" type="button" data-action="nav" data-page="dns">
+          <svg class="ico nav-ico"><use href="#i-shield"></use></svg>
+          <span class="nav-text">DNS 设置</span>
+        </button>
+        <button class="nav-item" type="button" data-action="nav" data-page="speed">
+          <svg class="ico nav-ico"><use href="#i-gauge"></use></svg>
+          <span class="nav-text">测速</span>
+        </button>
+        <button class="nav-item" type="button" data-action="nav" data-page="leak">
+          <svg class="ico nav-ico"><use href="#i-scan"></use></svg>
+          <span class="nav-text">泄露检测</span>
+        </button>
+        <button class="nav-item" type="button" data-action="nav" data-page="proxy">
+          <svg class="ico nav-ico"><use href="#i-route"></use></svg>
+          <span class="nav-text">代理与诊断</span>
+        </button>
+        <button class="nav-item" type="button" data-action="nav" data-page="guide">
+          <svg class="ico nav-ico"><use href="#i-book"></use></svg>
+          <span class="nav-text">使用说明</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+      <div class="side-status" id="sideStatus">
+        <div class="side-status-head"><span class="status-dot"></span><span>正在读取状态…</span></div>
+        <div class="side-status-text">请稍候</div>
+      </div>
+      <div class="side-foot">v1.0.0 · 系统级 DoH</div>
+    </aside>
+
+    <main class="main" id="mainScroll">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="pageTitle">DNS 选择</h1>
+          <p id="pageSubtitle">选择一个加密 DNS 服务商，让域名查询走加密连接</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="net-chip" id="netChip">
+            <svg class="ico"><use href="#i-wifi"></use></svg>
+            <span>正在检测网络…</span>
+          </div>
+          <button class="icon-btn" type="button" id="refreshBtn" data-action="refresh" title="刷新状态" aria-label="刷新状态">
+            <svg class="ico"><use href="#i-refresh"></use></svg>
+          </button>
+          <button class="btn btn-primary" type="button" id="testBtn" data-action="test">
+            <svg class="ico"><use href="#i-bolt"></use></svg>
+            <span id="testBtnText">测速</span>
+          </button>
+        </div>
+      </header>
+
+      <div id="bannerArea"></div>
+
+      <section class="page" id="page-dns" aria-live="polite">
+        <div class="boot-card">
+          <div class="spinner spinner-sm"></div>
+          <div>
+            <div class="boot-title">正在读取当前网络设置…</div>
+            <div class="boot-sub">需要读取 Windows 的网卡和 DNS 信息，通常 1 到 2 秒</div>
+          </div>
+        </div>
+      </section>
+      <section class="page" id="page-speed" hidden></section>
+      <section class="page" id="page-leak" hidden></section>
+      <section class="page" id="page-proxy" hidden></section>
+      <section class="page" id="page-guide" hidden></section>
+    </main>
+  </div>
+
+  <div class="overlay" id="overlay" aria-hidden="true"></div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
