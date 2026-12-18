@@ -29,7 +29,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.1.0";
+pub const VERSION: &str = "1.1.1";
 
 #[derive(Default)]
 struct Args {
@@ -64,10 +64,9 @@ fn parse_args() -> Args {
             }
             "--no-tray" => args.no_tray = true,
             "--no-window" => args.no_window = true,
-            // 开机自启用：由计划任务在登录时调用，只在托盘后台启动，不弹窗口。
+            // 开机自启用：由计划任务在登录时调用，在托盘后台启动，不自动弹窗口。
             "--autostart" => {
                 args.autostart = true;
-                args.no_window = true;
             }
             "--verbose" | "-v" => args.verbose = true,
             "--port" => {
@@ -250,6 +249,18 @@ fn main() {
         }
     }
 
+    // 如果开机启动任务还指向旧目录，管理员启动时自动修正为当前程序位置。
+    #[cfg(windows)]
+    {
+        if !args.autostart && !args.simulate && !args.serve && is_admin() {
+            match autostart::repair_stale_task() {
+                Ok(true) => logging::log_line(&log_file, "INFO", "main", "开机启动任务路径已自动更新为当前程序位置"),
+                Ok(false) => {}
+                Err(e) => logging::log_line(&log_file, "WARN", "main", &format!("检查开机启动任务路径失败：{}", e)),
+            }
+        }
+    }
+
     // 单实例：已有实例则唤起其主窗口
     let instance_name = format!(
         "Local\\DnsShield.SingleInstance.{}",
@@ -348,7 +359,7 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
         let core_desktop = core.clone();
         let url = handle.url.clone();
         let tray_enabled = !args.no_tray;
-        let res = app::run_desktop(core_desktop, url, tray_enabled);
+        let res = app::run_desktop(core_desktop, url, tray_enabled, args.autostart);
         if let Err(e) = res {
             logging::log_line(&log_file, "ERROR", "window", &format!("桌面窗口启动失败：{}", e));
             eprintln!("桌面窗口启动失败：{}\n本地控制台仍在运行：请检查 WebView2 运行时是否已安装。", e);

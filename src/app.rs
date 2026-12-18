@@ -288,7 +288,7 @@ fn apply_result_notice(res: &Value, provider_name: &str) -> (String, String, Not
     }
 }
 
-pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool) -> Result<(), String> {
+pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidden: bool) -> Result<(), String> {
     // 任务栏图标分组使用应用自定义 AppUserModelID
     #[cfg(windows)]
     unsafe {
@@ -379,9 +379,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool) -> Result<(
         }
     }
 
-    // 首屏显示窗口
-    window.set_visible(true);
-    window.set_focus();
+    // 正常启动显示窗口；开机自启时只留在托盘，用户再次打开程序或点托盘图标时再显示
+    if !start_hidden {
+        window.set_visible(true);
+        window.set_focus();
+    }
 
     let core_for_loop = core.clone();
     event_loop.run(move |event, _target, control_flow| {

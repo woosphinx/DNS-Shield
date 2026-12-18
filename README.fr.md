@@ -235,6 +235,11 @@ Détails d'architecture, arborescence, options en ligne de commande et notes de 
 
 ## Version
 
+**v1.1.1** (2026-12-18) — corrige le démarrage automatique et l'activation de la fenêtre.
+
+- Corrige l'absence d'icône dans la zone de notification et de fenêtre principale au démarrage, ainsi que l'impossibilité de réafficher la fenêtre.
+- Corrige automatiquement le chemin d'une tâche de démarrage obsolète lors d'un lancement en administrateur.
+
 **v1.1.0** (2026-12-18) — ajoute les cinq langues d'interface et les mises à jour automatiques.
 
 - L'interface est disponible en chinois simplifié, chinois traditionnel (Hong Kong), anglais, français et espagnol, avec les README correspondants.

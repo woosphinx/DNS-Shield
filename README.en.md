@@ -235,6 +235,11 @@ For architecture, project layout, command-line flags, and development notes, see
 
 ## Version
 
+**v1.1.1** (2026-12-18) — fix startup auto-launch and window activation.
+
+- Fixed missing tray icon and main window after startup and failure to activate the window on relaunch.
+- Automatically repairs a stale startup task path when launched as administrator.
+
 **v1.1.0** (2026-12-18) — adds five interface languages and automatic updates.
 
 - The interface is available in Simplified Chinese, Traditional Chinese (Hong Kong), English, French, and Spanish, with matching READMEs.

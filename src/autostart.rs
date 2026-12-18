@@ -196,6 +196,41 @@ pub fn enable() -> Result<(), String> {
     }
 }
 
+/// 开机启动任务如果还指向旧目录里的 DNSShield.exe（例如用户后来把程序挪到新目录），
+/// 在管理员进程启动时自动把任务改指向当前程序，避免重启后拉起旧版本且单实例互斥导致新版本打不开窗口。
+/// 返回 Ok(true) 表示已修复；任务不存在、已停用或路径一致时返回 Ok(false)。
+pub fn repair_stale_task() -> Result<bool, String> {
+    if !cfg!(windows) || !crate::system_backend::is_admin() {
+        return Ok(false);
+    }
+    let exe = current_exe_string();
+    if exe.is_empty() {
+        return Ok(false);
+    }
+    let out = run_script(STATUS_SCRIPT, &[])?;
+    let v = parse_result(&out)?;
+    let has_task = v.get("task").and_then(|x| x.as_bool()).unwrap_or(false);
+    let task_state = v.get("task_state").and_then(|x| x.as_str()).unwrap_or("");
+    let task_exe = v.get("task_exe").and_then(|x| x.as_str()).unwrap_or("");
+    let run_key = v.get("run").and_then(|x| x.as_bool()).unwrap_or(false);
+    let run_value = v.get("run_value").and_then(|x| x.as_str()).unwrap_or("");
+    if has_task {
+        if task_state.eq_ignore_ascii_case("Disabled") {
+            return Ok(false);
+        }
+        if normalize_path(task_exe) == normalize_path(&exe) {
+            return Ok(false);
+        }
+        enable()?;
+        return Ok(true);
+    }
+    if run_key && !normalize_path(run_value).contains(&normalize_path(&exe)) {
+        enable()?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub fn disable() -> Result<(), String> {
     if !cfg!(windows) {
         return Ok(());

@@ -235,6 +235,11 @@ Arquitectura, estructura del proyecto, opciones de línea de comandos y notas de
 
 ## Versión
 
+**v1.1.1** (2026-12-18) — corrige el inicio automático y la activación de la ventana.
+
+- Corrige la falta de icono en la bandeja y de ventana principal al iniciar, y la imposibilidad de volver a mostrar la ventana.
+- Repara automáticamente la ruta de una tarea de inicio obsoleta al ejecutarse como administrador.
+
 **v1.1.0** (2026-12-18) — añade los cinco idiomas de interfaz y las actualizaciones automáticas.
 
 - La interfaz está disponible en chino simplificado, chino tradicional (Hong Kong), inglés, francés y español, con sus README correspondientes.
