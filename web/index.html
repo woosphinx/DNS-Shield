@@ -11,6 +11,7 @@
 <body>
   <svg class="svg-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.2 2.8v5.3c0 4.5-3 8.2-7.2 9.9-4.2-1.7-7.2-5.4-7.2-9.9V5.8L12 3z"/><path d="M8.7 12.1l2.3 2.3 4.4-4.6"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6.5 9.8V20h11V9.8"/><path d="M10 20v-5.5h4V20"/></symbol>
     <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.5 17.5a8.5 8.5 0 1115 0"/><path d="M12 14l4.2-4.2"/><circle cx="12" cy="14" r="1.4"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 016.5 3H19v15H6.5A1.5 1.5 0 005 19.5v-15z"/><path d="M5 19.5A1.5 1.5 0 006.5 21H19v-3"/><path d="M9 7.5h6M9 11h4"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 10-2.1 6.4"/><path d="M20 5.5v6h-6"/></symbol>
@@ -47,7 +48,11 @@
 
       <nav class="nav" aria-label="主导航" data-i18n-title="主导航">
         <div class="nav-label" data-i18n="控制台">控制台</div>
-        <button class="nav-item is-active" type="button" data-action="nav" data-page="dns">
+        <button class="nav-item is-active" type="button" data-action="nav" data-page="home">
+          <svg class="ico nav-ico"><use href="#i-home"></use></svg>
+          <span class="nav-text" data-i18n="首页">首页</span>
+        </button>
+        <button class="nav-item" type="button" data-action="nav" data-page="dns">
           <svg class="ico nav-ico"><use href="#i-shield"></use></svg>
           <span class="nav-text" data-i18n="DNS 设置">DNS 设置</span>
         </button>
@@ -74,14 +79,14 @@
         <div class="side-status-head"><span class="status-dot"></span><span data-i18n="正在读取状态…">正在读取状态…</span></div>
         <div class="side-status-text" data-i18n="请稍候">请稍候</div>
       </div>
-      <div class="side-foot">v1.1.0 · 系统级 DoH</div>
+      <div class="side-foot">v1.2.0 · 智能分流</div>
     </aside>
 
     <main class="main" id="mainScroll">
       <header class="topbar">
         <div class="topbar-title">
-          <h1 id="pageTitle" data-i18n="DNS 选择">DNS 选择</h1>
-          <p id="pageSubtitle" data-i18n="选择一个加密 DNS 服务商，让域名查询走加密连接">选择一个加密 DNS 服务商，让域名查询走加密连接</p>
+          <h1 id="pageTitle" data-i18n="首页">首页</h1>
+          <p id="pageSubtitle" data-i18n="开关、分流和命中数量">开关、分流和命中数量</p>
         </div>
         <div class="topbar-actions">
           <div class="lang-picker" id="langPicker">
@@ -107,7 +112,7 @@
 
       <div id="bannerArea"></div>
 
-      <section class="page" id="page-dns" aria-live="polite">
+      <section class="page" id="page-home" aria-live="polite">
         <div class="boot-card">
           <div class="spinner spinner-sm"></div>
           <div>
@@ -116,6 +121,7 @@
           </div>
         </div>
       </section>
+      <section class="page" id="page-dns" aria-live="polite" hidden></section>
       <section class="page" id="page-speed" hidden></section>
       <section class="page" id="page-leak" hidden></section>
       <section class="page" id="page-proxy" hidden></section>

@@ -3,6 +3,7 @@
 //! 更新源默认是 GitHub Releases 的最新版本；可用 `DNSSHIELD_UPDATE_API`
 //! 覆盖 API 地址（测试时指向本地模拟服务），`DNSSHIELD_UPDATE_DISABLE=1` 关闭自动检查。
 
+use crate::proxy::ProxyEndpoint;
 use crate::util::now_iso;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -272,10 +273,10 @@ fn version_cmp(a: &str, b: &str) -> i32 {
 
 /* ------------------------------------------------------------ 极简 HTTPS 客户端 */
 
-struct HttpResponse {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
 }
 
 fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -283,9 +284,20 @@ fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a st
 }
 
 fn http_get(raw_url: &str, headers: &[(&str, String)], timeout_ms: u64, max_bytes: usize) -> Result<HttpResponse, String> {
+    http_get_with_proxy(raw_url, headers, timeout_ms, max_bytes, None)
+}
+
+/// 通用 HTTPS GET（支持重定向、chunked、系统/环境代理或指定本地代理）。
+pub fn http_get_with_proxy(
+    raw_url: &str,
+    headers: &[(&str, String)],
+    timeout_ms: u64,
+    max_bytes: usize,
+    proxy_ep: Option<&ProxyEndpoint>,
+) -> Result<HttpResponse, String> {
     let mut url = Url::parse(raw_url).map_err(|e| format!("地址无效：{}", e))?;
     for _ in 0..6 {
-        let resp = http_once(&url, headers, timeout_ms, max_bytes)?;
+        let resp = http_once(&url, headers, timeout_ms, max_bytes, proxy_ep)?;
         if matches!(resp.status, 301 | 302 | 303 | 307 | 308) {
             if let Some(loc) = find_header(&resp.headers, "location") {
                 url = url.join(loc).map_err(|e| format!("跳转地址无效：{}", e))?;
@@ -297,7 +309,7 @@ fn http_get(raw_url: &str, headers: &[(&str, String)], timeout_ms: u64, max_byte
     Err("重定向次数过多".into())
 }
 
-fn http_once(url: &Url, headers: &[(&str, String)], timeout_ms: u64, max_bytes: usize) -> Result<HttpResponse, String> {
+fn http_once(url: &Url, headers: &[(&str, String)], timeout_ms: u64, max_bytes: usize, proxy_ep: Option<&ProxyEndpoint>) -> Result<HttpResponse, String> {
     let host = url.host_str().ok_or("缺少主机名")?.to_string();
     let is_tls = url.scheme() == "https";
     if !is_tls && url.scheme() != "http" {
@@ -310,7 +322,7 @@ fn http_once(url: &Url, headers: &[(&str, String)], timeout_ms: u64, max_bytes: 
     if let Some(q) = url.query() { path.push('?'); path.push_str(q); }
     let host_header = if url.port().is_some() { format!("{}:{}", host, port) } else { host.clone() };
 
-    let (stream, _via_proxy) = connect_http_target(&host, port, is_tls, deadline)?;
+    let (stream, _via_proxy) = connect_http_target(&host, port, is_tls, deadline, proxy_ep)?;
     let mut conn = if is_tls {
         let connector = native_tls::TlsConnector::builder()
             .build()
@@ -389,7 +401,14 @@ fn http_once(url: &Url, headers: &[(&str, String)], timeout_ms: u64, max_bytes: 
     Ok(HttpResponse { status, headers: hdrs, body })
 }
 
-fn connect_http_target(host: &str, port: u16, is_tls: bool, deadline: Instant) -> Result<(TcpStream, bool), String> {
+fn connect_http_target(host: &str, port: u16, is_tls: bool, deadline: Instant, app_proxy: Option<&ProxyEndpoint>) -> Result<(TcpStream, bool), String> {
+    if let Some(ep) = app_proxy {
+        let stream = crate::proxy::connect_via_proxy(ep, host, port, deadline)
+            .map_err(|e| format!("连接本地代理 {} 失败：{}", ep.display(), e.error))?;
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        return Ok((stream, true));
+    }
     let proxy = proxy_for(host);
     if let Some((phost, pport)) = proxy {
         let mut addrs: Vec<SocketAddr> = (phost.as_str(), pport).to_socket_addrs().map_err(|e| format!("无法解析代理 {}：{}", phost, e))?.collect();

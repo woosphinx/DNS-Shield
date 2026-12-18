@@ -337,8 +337,8 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
     let window_icon = Icon::from_rgba(ICON_RGBA_256.to_vec(), 256, 256).ok();
     let window = WindowBuilder::new()
         .with_title("DNS Shield")
-        .with_inner_size(LogicalSize::new(1360.0, 900.0))
-        .with_min_inner_size(LogicalSize::new(980.0, 640.0))
+        .with_inner_size(LogicalSize::new(1000.0, 700.0))
+        .with_min_inner_size(LogicalSize::new(760.0, 560.0))
         .with_window_icon(window_icon)
         .with_visible(false)
         .build(&event_loop)

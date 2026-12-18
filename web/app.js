@@ -4,13 +4,14 @@
   const T = (s) => (window.T ? window.T(s) : s);
 
   const PAGE_META = {
+    home: { title: '首页', sub: '开关、分流和命中数量' },
     dns: { title: 'DNS 设置', sub: '选择使用哪个加密 DNS。切换后，系统的域名查询会交给它处理' },
     speed: { title: '测速', sub: '测一下当前网络连接各个 DNS 的速度，方便挑一个能用的' },
     leak: { title: '泄露检测', sub: '检查域名查询是否真的在加密，有没有从别的通道漏出去' },
     proxy: { title: '代理与诊断', sub: '设置本地代理、本地 DNS 转发，以及排查连接问题' },
     guide: { title: '使用说明', sub: '这个工具做了什么、会改哪些设置，以及使用时要注意什么' },
   };
-  const PAGE_KEYS = ['dns', 'speed', 'leak', 'proxy', 'guide'];
+  const PAGE_KEYS = ['home', 'dns', 'speed', 'leak', 'proxy', 'guide'];
   const MODE_LABEL = {
     auto: '强制使用加密 DNS',
     enabled: '优先使用加密 DNS',
@@ -25,7 +26,7 @@
   };
 
   const ui = {
-    page: 'dns',
+    page: 'home',
     region: 'all',
     sort: 'default',
     busy: null,
@@ -39,6 +40,8 @@
     proxyScan: null,
     proxyScanBusy: false,
     lpProvider: '',
+    lpMode: '',
+    lpDomestic: '',
     regionInfo: null,
     regionLoading: false,
     collapsed: { proxy: false, localdns: false },
@@ -117,6 +120,7 @@
     const p = S.proxy || {};
     if (force || !ui.proxyForm) {
       ui.proxyForm = {
+        mode: isTransparentProxy(p) ? 'transparent' : 'proxy',
         type: p.type || 'http',
         host: p.host || '127.0.0.1',
         port: p.port ? String(p.port) : '7890',
@@ -132,10 +136,21 @@
     if (!ui.lpProvider) {
       const ps = S.providers || [];
       const isIntl = (id) => id && ps.some((p) => p.id === id && p.region === 'intl');
-      const stored = S.local_proxy && S.local_proxy.upstream_provider_id;
+      const stored = S.local_proxy && (S.local_proxy.foreign_provider_id || S.local_proxy.upstream_provider_id);
       const active = S.status && S.status.active_provider;
       const firstIntl = (ps.find((p) => p.region === 'intl') || {}).id;
       ui.lpProvider = isIntl(stored) ? stored : (isIntl(active) ? active : (firstIntl || 'cloudflare'));
+    }
+    if (!ui.lpMode) {
+      const lp = S.local_proxy || {};
+      ui.lpMode = (lp.mode === 'split' || lp.mode === 'single') ? lp.mode : 'single';
+    }
+    if (!ui.lpDomestic) {
+      const ps = S.providers || [];
+      const isCn = (id) => id && ps.some((p) => p.id === id && p.region === 'cn');
+      const stored = S.local_proxy && S.local_proxy.domestic_provider_id;
+      const firstCn = (ps.find((p) => p.region === 'cn') || {}).id;
+      ui.lpDomestic = isCn(stored) ? stored : (firstCn || 'alidns');
     }
   }
 
@@ -157,8 +172,19 @@
     return parts.join('；');
   }
 
+  function isTransparentProxy(p) {
+    return !!(p && (p.transparent || p.mode === 'transparent'));
+  }
+
+  function proxyUsable(p) {
+    if (!p) return false;
+    if (isTransparentProxy(p)) return true;
+    return !!(p.enabled && p.host && p.port);
+  }
+
   function proxyDisplay(p) {
     if (!p) return T('未配置');
+    if (isTransparentProxy(p)) return T('透明代理 / 直连（无需本地端口）');
     const scheme = p.type === 'socks5' ? 'socks5' : 'http';
     const auth = p.username ? (p.username + (p.has_password ? ':***' : '') + '@') : '';
     return scheme + '://' + auth + (p.host || '127.0.0.1') + ':' + (p.port || '—');
@@ -340,7 +366,7 @@
       title = T('本地 DNS 转发');
       if (lp.running) {
         dot = st.leak_protected ? 'on' : 'warn';
-        text = T('查询先交给本机程序，再发给 ') + (lp.upstream_name || (active ? T(active.name) : T('未知'))) + (S.proxy && S.proxy.enabled ? T('（经过本地代理）') : T('（直接连接）'));
+        text = T('查询先交给本机程序，再发给 ') + (lp.upstream_name || (active ? T(active.name) : T('未知'))) + (isTransparentProxy(S.proxy) ? T('（经透明代理）') : (S.proxy && S.proxy.enabled ? T('（经过本地代理）') : T('（直接连接）')));
       } else {
         dot = '';
         text = T('本地 DNS 转发没有运行，请到「代理与诊断」重新开启，或者恢复自动 DNS');
@@ -367,7 +393,7 @@
     $('#sideStatus').innerHTML = '<div class="side-status-head"><span class="status-dot ' + dot + '"></span><span>' + esc(title) + '</span></div>' +
       '<div class="side-status-text">' + esc(text) + '</div>';
     const foot = document.querySelector('.side-foot');
-    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.1.0';
+    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.2.0';
     if (foot) foot.textContent = S.meta && S.meta.simulated ? ('v' + ver + T(' · 演示模式')) : ('v' + ver + ' · ' + (isLocalMode() ? T('本地 DNS 转发') : T('系统级 DoH')));
   }
 
@@ -409,7 +435,7 @@
       const section = document.getElementById('page-' + key);
       if (section) section.hidden = ui.page !== key;
     });
-    const meta = PAGE_META[ui.page] || PAGE_META.dns;
+    const meta = PAGE_META[ui.page] || PAGE_META.home;
     $('#pageTitle').textContent = T(meta.title);
     $('#pageSubtitle').textContent = T(meta.sub);
 
@@ -555,6 +581,127 @@
     }
   }
 
+  function compactProviderOptions(selected, cnOnly) {
+    return (S.providers || [])
+      .filter((p) => cnOnly ? p.region === 'cn' : p.region === 'intl')
+      .map((p) => '<option value="' + p.id + '"' + (selected === p.id ? ' selected' : '') + '>' + esc(T(p.name)) + '</option>')
+      .join('');
+  }
+
+  function renderHomePage() {
+    const el = $('#page-home');
+    if (!el) return;
+    seedProxyForm(false);
+    const st = S.status || {};
+    const active = seededProvider();
+    const p = S.proxy || {};
+    const lp = S.local_proxy || {};
+    const local = isLocalMode();
+    const localRunning = !!lp.running;
+    const actualSplit = lp.mode === 'split';
+    const proxyOk = proxyUsable(p);
+    const protection = protectionOn();
+    const upstreamName = lp.upstream_name || (active ? T(active.name) : T('未知上游'));
+
+    /* 顶部主状态：只保留一句结论 */
+    let heroClass = 'idle';
+    let heroIcon = 'shield';
+    let heroTitle = T('加密 DNS 未开启');
+    let heroDesc = T('打开右侧开关即可开启保护。');
+    if (local) {
+      heroIcon = 'lock';
+      if (localRunning && st.leak_protected) {
+        heroClass = 'ok';
+        heroTitle = actualSplit ? T('智能分流已开启') : T('加密 DNS 已开启');
+        heroDesc = actualSplit
+          ? T('国内走 ') + (lp.domestic_name || T('国内上游')) + T('，国外走 ') + upstreamName
+          : T('当前上游：') + upstreamName;
+      } else if (localRunning) {
+        heroClass = 'warn';
+        heroTitle = T('部分保护设置未生效');
+        heroDesc = T('可以到「代理与诊断」查看详情。');
+      } else {
+        heroClass = 'warn';
+        heroIcon = 'alert';
+        heroTitle = T('本地转发未运行');
+        heroDesc = T('重新打开开关，或到「代理与诊断」检查。');
+      }
+    } else if (active && st.leak_protected) {
+      heroClass = 'ok';
+      heroIcon = 'lock';
+      heroTitle = T('加密 DNS 已开启');
+      heroDesc = T('当前使用 ') + T(active.name);
+    } else if (active && st.encrypted) {
+      heroClass = 'warn';
+      heroIcon = 'lock';
+      heroTitle = T('加密 DNS 部分生效');
+      heroDesc = T('当前使用 ') + T(active.name) + T('，可到「DNS 设置」重新应用。');
+    } else if (active) {
+      heroClass = 'warn';
+      heroIcon = 'alert';
+      heroTitle = T('加密 DNS 未生效');
+      heroDesc = T('请到「DNS 设置」重新应用。');
+    }
+
+    const powerStateText = protection ? T('已开启') : T('未开启');
+    const powerBox = '<div class="dns-power-box' + (protection ? ' is-on' : ' is-off') + '">' +
+      T('<div class="dns-power-text"><span class="dns-power-label">加密 DNS 开关</span><span class="dns-power-state">') + esc(powerStateText) + '</span></div>' +
+      '<button class="power-switch' + (protection ? ' on' : '') + '" type="button" data-action="home-power-toggle" aria-pressed="' + (protection ? 'true' : 'false') + '"' + (ui.busy ? ' disabled' : '') + ' title="' + (protection ? T('关掉加密 DNS，并把系统 DNS 改回原来的设置') : T('打开智能分流；如果还没有配置本地代理，则先启用加密 DNS')) + '">' +
+        '<span class="power-track"><span class="power-knob"></span></span><span>' + (protection ? T('已开启') : T('开启')) + '</span>' +
+      '</button>' +
+    '</div>';
+
+    const domCount = localRunning ? (lp.domestic_queries || 0) : 0;
+    const forCount = localRunning ? (lp.foreign_queries || 0) : 0;
+    const okCount = localRunning ? (lp.success || 0) : 0;
+    const statsHtml = '<div class="home-stats">' +
+      '<div class="home-mini-stat"><span class="home-mini-label">' + icon('globe') + T('国内命中成功') + '</span><strong>' + esc(String(domCount)) + '</strong></div>' +
+      '<div class="home-mini-stat"><span class="home-mini-label">' + icon('lock') + T('国外命中成功') + '</span><strong>' + esc(String(forCount)) + '</strong></div>' +
+      '<div class="home-mini-stat"><span class="home-mini-label">' + icon('check') + T('累计成功') + '</span><strong>' + esc(String(okCount)) + '</strong></div>' +
+    '</div>';
+
+    const domId = ui.lpDomestic || lp.domestic_provider_id || 'alidns';
+    const forId = ui.lpProvider || lp.foreign_provider_id || lp.upstream_provider_id || 'cloudflare';
+    const lpCanEnable = localRunning || proxyOk;
+    const applyLabel = (localRunning && actualSplit) ? T('应用更改') : T('开启智能分流');
+    const proxyStateHtml = proxyOk
+      ? '<span class="home-proxy-state ok">' + icon('check') + (isTransparentProxy(p) ? T('透明代理已启用 · 无需本地端口') : T('代理已启用 · ') + esc(proxyDisplay(p))) + '</span>'
+      : '<span class="home-proxy-state warn">' + icon('alert') + T('代理未配置：可填本地代理，或到「代理与诊断」选透明代理') + '</span>';
+
+    const settingsCard = '<section class="panel-card home-panel">' +
+      '<div class="panel-head home-panel-head">' +
+        '<div class="panel-title">' + icon('route') + T('<h3>分流设置</h3>') +
+          ((localRunning && actualSplit) ? '<span class="pill good">' + icon('check') + T('运行中</span>') : '') +
+        '</div>' +
+        T('<button class="btn btn-ghost btn-sm" type="button" data-action="nav" data-page="proxy">详细设置</button>') +
+      '</div>' +
+      '<div class="home-controls">' +
+        T('<label class="home-select"><span>国内 DNS</span><select class="input input-sm" data-lp-domestic') + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(domId, true) + '</select></label>' +
+        T('<label class="home-select"><span>国外 DNS</span><select class="input input-sm" data-lp-provider') + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(forId, false) + '</select></label>' +
+        '<button class="btn btn-primary btn-sm home-apply" type="button" data-action="lp-apply" data-mode="split"' + ((ui.busy || !lpCanEnable) ? ' disabled' : '') + ' title="' + (!lpCanEnable ? T('请先在「代理与诊断」里选本地代理或透明代理并保存') : '') + '">' + icon(localRunning ? 'refresh' : 'power') + esc(applyLabel) + '</button>' +
+      '</div>' +
+      '<div class="home-proxy-line">' + proxyStateHtml +
+        '<button class="link-btn home-link" type="button" data-action="nav" data-page="proxy">' + T('代理与诊断') + ' →</button>' +
+      '</div>' +
+    '</section>';
+
+    let html = '<div class="hero home-hero ' + heroClass + '">' +
+      '<div class="hero-main">' +
+        '<div class="hero-emblem">' + icon(heroIcon) + '</div>' +
+        '<div class="hero-copy">' +
+          '<span class="eyebrow">' + T('核心控制') + '</span>' +
+          '<h2 class="hero-title">' + esc(heroTitle) + '</h2>' +
+          '<p class="hero-desc">' + esc(heroDesc) + '</p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="hero-side">' + powerBox + '</div>' +
+    '</div>';
+
+    html += statsHtml;
+    html += settingsCard;
+    el.innerHTML = html;
+  }
+
   function renderDnsPage() {
     const st = S.status || {};
     const active = seededProvider();
@@ -570,7 +717,7 @@
     let heroIcon = 'shield';
     if (local) {
       const upstreamName = lp.upstream_name || (active ? T(active.name) : T('未知上游'));
-      const routeText = S.proxy && S.proxy.enabled ? T('经过本地代理 ') + (S.proxy.host || '127.0.0.1') + ':' + (S.proxy.port || '') : T('直接连接');
+      const routeText = isTransparentProxy(S.proxy) ? T('经透明代理') : (S.proxy && S.proxy.enabled ? T('经过本地代理 ') + (S.proxy.host || '127.0.0.1') + ':' + (S.proxy.port || '') : T('直接连接'));
       if (lp.running && st.leak_protected) {
         heroClass = 'ok';
         heroTitle = T('本地 DNS 转发已开启');
@@ -616,7 +763,8 @@
       pills.push('<span class="pill info">' + icon('route') + T('本地 DNS 转发 · 127.0.0.1:53</span>'));
       if (lp.running) pills.push('<span class="pill good">' + icon('shield') + T('转发中 · 不会改用明文 DNS</span>'));
       else pills.push('<span class="pill danger">' + icon('alert') + T('本地转发没有运行</span>'));
-      if (S.proxy && S.proxy.enabled) pills.push('<span class="pill good">' + icon('lock') + T('加密请求经过本地代理</span>'));
+      if (isTransparentProxy(S.proxy)) pills.push('<span class="pill good">' + icon('route') + T('境外查询交给透明代理</span>'));
+      else if (S.proxy && S.proxy.enabled) pills.push('<span class="pill good">' + icon('lock') + T('加密请求经过本地代理</span>'));
       else pills.push('<span class="pill">' + icon('lock') + T('加密请求直接发出</span>'));
       if (st.v6_expected && st.v6_synced) pills.push('<span class="pill good">' + icon('globe') + T('IPv6 DNS 已同步 (::1)</span>'));
       else if (st.v6_expected) pills.push('<span class="pill warn">' + icon('alert') + T('IPv6 DNS 没有同步</span>'));
@@ -871,7 +1019,7 @@
       [T('当前状态'), esc(stateText)],
       [T('数据目录'), '<span class="sys-value mono">' + esc(meta.data_dir || '—') + '</span>'],
       [T('日志文件'), '<span class="sys-value mono">' + esc(meta.log_file || T('没有记录')) + '</span>'],
-      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.1.0')],
+      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.2.0')],
     ].map((row) => '<div class="sys-row"><span class="sys-label">' + row[0] + '</span><span class="sys-value">' + row[1] + '</span></div>').join('');
 
     const actions = [];
@@ -1036,11 +1184,12 @@
     return lines.join('');
   }
 
-  function providerOptions(selected, withAuto, intlOnly) {
+  function providerOptions(selected, withAuto, intlOnly, cnOnly) {
     const opts = [];
     if (withAuto) opts.push('<option value=""' + (!selected ? ' selected' : '') + T('>自动（跟随当前设置）</option>'));
     (S.providers || []).forEach((p) => {
       if (intlOnly && p.region !== 'intl') return;
+      if (cnOnly && p.region !== 'cn') return;
       opts.push('<option value="' + p.id + '"' + (selected === p.id ? ' selected' : '') + '>' + esc(T(p.name)) + '（' + esc(p.doh_display || p.doh_url) + '）</option>');
     });
     return opts.join('');
@@ -1050,11 +1199,16 @@
     const t = ui.proxyTest;
     if (!t) return '';
     if (t.ok) {
+      if (t.transparent) {
+        return '<div class="result-box ok">' + icon('check') + T('<div><strong>透明代理模式可用</strong>　直连查询 ') + esc(t.provider_name || t.provider_id || '') + T(' 用了 ') + Math.round(t.latency_ms) + T(' 毫秒</div></div>');
+      }
       const endpoint = t.endpoint_latency_ms !== undefined && t.endpoint_latency_ms !== null ? T('连上代理端口用了 ') + Math.round(t.endpoint_latency_ms) + T(' 毫秒 · ') : '';
       return '<div class="result-box ok">' + icon('check') + T('<div><strong>代理能用</strong>　') + esc(endpoint) +
         T('通过代理查询 ') + esc(t.provider_name || t.provider_id || '') + T(' 用了 ') + Math.round(t.latency_ms) + T(' 毫秒</div></div>');
     }
-    const head = t.reachable === false ? T('连不上本地代理') : (T('连上了代理，但通过代理查询') + (t.provider_name ? ' ' + t.provider_name : '') + T('失败'));
+    const head = t.transparent
+      ? T('透明代理模式下直连查询 ') + (t.provider_name || '') + T(' 失败')
+      : (t.reachable === false ? T('连不上本地代理') : (T('连上了代理，但通过代理查询') + (t.provider_name ? ' ' + t.provider_name : '') + T('失败')));
     return '<div class="result-box fail">' + icon('alert') + '<div><strong>' + esc(head) + '</strong>' +
       (t.error_code ? '　<code class="err-code">' + esc(t.error_code) + '</code>' : '') +
       (t.endpoint_latency_ms ? T('　端口延迟 ') + Math.round(t.endpoint_latency_ms) + ' ms' : '') +
@@ -1100,18 +1254,21 @@
     const busy = !!ui.busy;
     const localRunning = !!lp.running;
     const localMode = isLocalMode();
-    const proxyOk = !!(p.enabled && p.host && p.port);
+    const proxyOk = proxyUsable(p);
     const lockAttr = localRunning ? ' disabled' : '';
+    const formTransparent = f.mode === 'transparent';
 
-    /* ① 本地 HTTP / SOCKS5 代理 */
+    /* ① 本地 HTTP / SOCKS5 代理 / 透明代理 */
     let h = '<div class="proxy-stack">';
     const proxyCollapsed = !!(ui.collapsed && ui.collapsed.proxy);
-    const proxyPill = p.enabled ? '<span class="pill good">' + icon('check') + T('已启用</span>') : T('<span class="pill">未启用</span>');
+    const proxyPill = isTransparentProxy(p)
+      ? '<span class="pill good">' + icon('check') + T('透明代理</span>')
+      : (p.enabled ? '<span class="pill good">' + icon('check') + T('已启用</span>') : T('<span class="pill">未启用</span>'));
     if (proxyCollapsed) {
       h += '<section class="panel-card is-collapsed">' +
         '<div class="collapsed-bar">' +
           '<div class="collapsed-main">' + icon('route') +
-            T('<div class="collapsed-text"><div class="collapsed-title"><span>本地 HTTP / SOCKS5 代理</span>') + proxyPill + '</div>' +
+            T('<div class="collapsed-text"><div class="collapsed-title"><span>代理 / 联网方式</span>') + proxyPill + '</div>' +
             T('<div class="collapsed-sub">当前保存：<code>') + esc(proxyDisplay(p)) + '</code>' + (localRunning ? T(' · 本地 DNS 代理运行中（配置已锁定）') : '') + '</div></div>' +
           '</div>' +
           collapseBtn('proxy', true) +
@@ -1119,12 +1276,20 @@
     } else {
     h += '<section class="panel-card">' +
       '<div class="panel-head">' +
-        '<div class="panel-title">' + icon('route') + T('<h3>本地 HTTP / SOCKS5 代理</h3>') + proxyPill + '</div>' +
+        '<div class="panel-title">' + icon('route') + T('<h3>代理 / 联网方式</h3>') + proxyPill + '</div>' +
         T('<div class="panel-head-right"><span class="panel-meta">当前保存：<code>') + esc(proxyDisplay(p)) + '</code></span>' + collapseBtn('proxy', false) + '</div>' +
       '</div>' +
-      T('<p class="panel-sub">这里填你电脑上代理软件（比如 Clash Verge、v2rayN）的地址和端口。开了以后，DNS Shield 的测速、泄露检测、网络诊断和本地 DNS 转发都会走这个代理；只影响本程序，不会改 Windows 的系统代理。</p>') +
+      T('<p class="panel-sub">如果你用的是普通代理软件（Clash Verge、v2rayN 等），选「本地代理」并填地址和端口；如果你用的是透明代理 / TUN / 全局接管，不需要填写本地端口，选「透明代理 / 直连」即可，DNS Shield 会直接连接 DNS 节点，由系统网络接管流量。只影响本程序，不会改 Windows 的系统代理。</p>') +
       (localRunning ? '<div class="alert info">' + icon('lock') + T('<div><strong>代理设置暂时锁住了：</strong>本地 DNS 转发正在运行，这时候改地址或关掉代理，会让转发中断。要改的话，先去下面「本地 DNS 转发」点「关闭并恢复原 DNS」。</div></div>') : '') +
       '<div class="form-grid">' +
+        T('<label class="field field-wide"><span class="field-label">联网方式</span><select class="input" data-proxy-field="mode"') + lockAttr + '>' +
+          '<option value="proxy"' + (!formTransparent ? ' selected' : '') + '>' + T('本地 HTTP / SOCKS5 代理（填地址和端口）') + '</option>' +
+          '<option value="transparent"' + (formTransparent ? ' selected' : '') + '>' + T('透明代理 / TUN / 直连（无需本地端口）') + '</option>' +
+        '</select></label>' +
+      '</div>' +
+      (formTransparent
+        ? T('<div class="alert info">' + icon('info') + '<div><strong>透明代理模式：</strong>不用填写代理服务器。境外 DNS 查询会直接发往服务商的加密 DNS 地址（固定 IP 的 443 端口），需要你的透明代理 / TUN 已经接管这类流量；国内 DNS 仍然直连。</div></div>')
+        : '<div class="form-grid">' +
         T('<label class="field"><span class="field-label">代理类型</span><select class="input" data-proxy-field="type"') + lockAttr + '>' +
           '<option value="http"' + (f.type === 'http' ? ' selected' : '') + '>HTTP CONNECT</option>' +
           '<option value="socks5"' + (f.type === 'socks5' ? ' selected' : '') + '>SOCKS5</option>' +
@@ -1136,7 +1301,7 @@
       '</div>' +
       '<label class="switch-row"><input type="checkbox" data-proxy-field="enabled"' + (f.enabled ? ' checked' : '') + lockAttr + '><span class="switch-ui"></span>' +
         T('<span class="switch-text"><strong>启用本地代理</strong><span>打开后，DNS Shield 会让代理去连 DNS 服务商；关掉就直连。</span></span></label>') +
-      (f.hasPassword ? '<label class="check-row"><input type="checkbox" data-proxy-field="clearPassword"' + (f.clearPassword ? ' checked' : '') + lockAttr + T('><span>清除已保存的代理密码</span></label>') : '') +
+      (f.hasPassword ? '<label class="check-row"><input type="checkbox" data-proxy-field="clearPassword"' + (f.clearPassword ? ' checked' : '') + lockAttr + T('><span>清除已保存的代理密码</span></label>') : '')) +
       '<div class="panel-actions">' +
         '<button class="btn btn-primary btn-sm" type="button" data-action="proxy-save"' + (busy || localRunning ? ' disabled' : '') + '>' + icon('check') + T('保存配置</button>') +
         '<button class="btn btn-ghost btn-sm" type="button" data-action="proxy-test"' + (busy || ui.proxyTestBusy ? ' disabled' : '') + '>' + icon(ui.proxyTestBusy ? 'refresh' : 'bolt', ui.proxyTestBusy ? 'spin' : '') + (ui.proxyTestBusy ? T('测试中…') : T('测试连接')) + '</button>' +
@@ -1150,14 +1315,35 @@
     }
 
     /* ② 本地 DNS 代理模式 */
-    const routeLabel = p.enabled ? (T('经过本地代理 ') + proxyDisplay(p)) : T('直接连接 DNS 节点');
-    const lpProvider = ui.lpProvider || lp.upstream_provider_id || 'cloudflare';
+    const routeLabel = isTransparentProxy(p) ? T('经透明代理（无需本地端口）') : (p.enabled ? (T('经过本地代理 ') + proxyDisplay(p)) : T('直接连接 DNS 节点'));
+    const lpMode = ui.lpMode === 'split' ? 'split' : 'single';
+    const lpDomestic = ui.lpDomestic || lp.domestic_provider_id || 'alidns';
+    const lpProvider = ui.lpProvider || lp.foreign_provider_id || lp.upstream_provider_id || 'cloudflare';
+    const actualSplit = localRunning ? lp.mode === 'split' : lpMode === 'split';
+    const domProv = providerById(lpDomestic);
+    const forProv = providerById(lpProvider);
+    const domSelectedName = domProv ? T(domProv.name) : '—';
+    const forSelectedName = forProv ? T(forProv.name) : '—';
+    const domActualName = localRunning && actualSplit ? (lp.domestic_name || domSelectedName) : domSelectedName;
+    const forActualName = localRunning ? (lp.upstream_name || forSelectedName) : forSelectedName;
+    const splitRoute = T('国内 ') + domActualName + T(' 直连 · 国外 ') + forActualName + (isTransparentProxy(p) ? T(' 经透明代理') : T(' 经代理'));
+    const normalRouteLabel = actualSplit ? splitRoute : routeLabel;
     const lpCanEnable = localRunning || proxyOk;
     const lpCollapsed = !!(ui.collapsed && ui.collapsed.localdns);
     const lpStatusPill = localRunning ? '<span class="pill good">' + icon('check') + T('运行中</span>') : T('<span class="pill">已停止</span>');
+    const rules = S.rules || {};
+    const rulesReady = !!rules.ready;
+    const rulesSummary = rulesReady
+      ? T('国内域名 ') + (rules.domestic_domains || 0) + T(' 条 · 国外域名 ') + (rules.foreign_domains || 0) + T(' 条 · 中国 IP 段 ') + (rules.cn_ip_ranges || 0) + T(' 段')
+      : T('正在使用内置兜底规则，点「更新分流规则」下载完整规则库');
+    const rulesUpdated = rules.updated_at ? (String(rules.updated_at).indexOf('unix:') === 0 ? T('本地缓存文件') : fmtFull(rules.updated_at)) : '—';
+    const lpModeLabel = actualSplit
+      ? (isTransparentProxy(p) ? T('智能分流（国内直连 / 国外走透明代理）') : T('智能分流（国内直连 / 国外走代理）'))
+      : (isTransparentProxy(p) ? T('单上游（境外 DNS 经透明代理）') : T('单上游（境外 DNS 经代理）'));
+
     if (lpCollapsed) {
       const lpLine = localRunning
-        ? T('上游 ') + (lp.upstream_name || '—') + ' · ' + routeLabel + T(' · 已转发 ') + (lp.queries || 0) + T(' 次（成功 ') + (lp.success || 0) + T(' / 失败 ') + (lp.failed || 0) + '）'
+        ? T('模式：') + (actualSplit ? T('智能分流') : T('单上游')) + ' · ' + normalRouteLabel + T(' · 已转发 ') + (lp.queries || 0) + T(' 次（成功 ') + (lp.success || 0) + T(' / 失败 ') + (lp.failed || 0) + '）'
         : T('已停止 · 本机监听 127.0.0.1:53 / [::1]:53');
       h += '<section class="panel-card is-collapsed">' +
         '<div class="collapsed-bar">' +
@@ -1177,26 +1363,41 @@
         T('<div class="panel-head-right"><span class="panel-meta">本机监听 <code>127.0.0.1:53</code> / <code>[::1]:53</code>（UDP + TCP）</span>') + collapseBtn('localdns', false) + '</div>' +
       '</div>' +
       T('<p class="panel-sub">这个模式不依赖 Windows 自带的加密 DNS：它把网卡的 IPv4 / IPv6 DNS 改成 <code>127.0.0.1</code> / <code>::1</code>，让 DNS Shield 在本机 53 端口接住查询，再加密发给上游。上游不通时会直接返回失败，不会偷偷改回明文 DNS。关闭、恢复、重置或退出程序时，会按之前保存的设置还原原来的 DNS。</p>') +
-      '<div class="alert info">' + icon('info') + T('<div><strong>只适合境外 DNS：</strong>这个模式要配合本地 HTTP / SOCKS5 代理才能连上境外 DoH。AliDNS、DNSPod 这类国内服务商不用开本地转发，直接在「DNS 设置」里启用就行。</div></div>') +
-      (!localRunning && !proxyOk ? '<div class="alert warn">' + icon('alert') + T('<div><strong>先配好本地代理：</strong>要开本地 DNS 转发，得先在上面填好并打开「启用本地代理」，保存并测试能连通要选的境外 DNS。</div></div>') : '') +
+      '<div class="alert info">' + icon('info') + T('<div><strong>智能分流：</strong>国内域名走国内 DoH 直连；国外域名走境外 DoH（经本地代理）；未知域名先问国内，如果返回的 IP 不在中国大陆，再改用国外上游重查。规则来自 Loyalsoldier 域名列表和 GeoIP 中国 IP 库，启动后自动检查更新，也可以手动更新。</div></div>') +
+      (!localRunning && !proxyOk ? '<div class="alert warn">' + icon('alert') + T('<div><strong>先选好联网方式：</strong>用普通代理软件就在上面选「本地代理」并填地址端口；用透明代理 / TUN 就选「透明代理 / 直连（无需本地端口）」。保存后才能开启本地 DNS 转发或智能分流。</div></div>') : '') +
       (lp.error ? '<div class="alert error">' + icon('alert') + T('<div><strong>本地转发服务异常：</strong>') + esc(lp.error) + '</div></div>' : '') +
       '<div class="kv-grid">' +
         T('<div class="kv-row"><span class="kv-label">运行状态</span><span class="kv-value ') + (localRunning ? 'good' : '') + '">' + (localRunning ? T('运行中') : T('已停止')) + (lp.simulated ? T('（演示模式）') : '') + '</span></div>' +
         T('<div class="kv-row"><span class="kv-label">监听地址</span><span class="kv-value mono">') + esc((lp.listen && lp.listen.length ? lp.listen : ['127.0.0.1:53', '[::1]:53']).join(' · ')) + '</span></div>' +
-        T('<div class="kv-row"><span class="kv-label">上游服务商</span><span class="kv-value">') + esc(lp.upstream_name || (localRunning ? '—' : T('没有运行'))) + '</span></div>' +
-        T('<div class="kv-row"><span class="kv-label">查询路线</span><span class="kv-value">') + esc(localRunning ? routeLabel : '—') + '</span></div>' +
+        T('<div class="kv-row"><span class="kv-label">转发模式</span><span class="kv-value">') + esc(localRunning ? lpModeLabel : (lpMode === 'split' ? T('智能分流（待开启）') : T('单上游（待开启）'))) + '</span></div>' +
+        (actualSplit
+          ? T('<div class="kv-row"><span class="kv-label">国内上游</span><span class="kv-value">') + esc(domActualName) + T('（直连）</span></div>') +
+            T('<div class="kv-row"><span class="kv-label">国外上游</span><span class="kv-value">') + esc(forActualName) + (isTransparentProxy(p) ? T('（经透明代理）</span></div>') : T('（经本地代理）</span></div>')) +
+            T('<div class="kv-row"><span class="kv-label">查询分布</span><span class="kv-value">国内 ') + (lp.domestic_queries || 0) + T(' · 国外 ') + (lp.foreign_queries || 0) + T(' · IP 兜底 ') + (lp.ip_fallback_queries || 0) + '</span></div>'
+          : T('<div class="kv-row"><span class="kv-label">上游服务商</span><span class="kv-value">') + esc(forActualName || (localRunning ? '—' : T('没有运行'))) + '</span></div>') +
+        T('<div class="kv-row"><span class="kv-label">查询路线</span><span class="kv-value">') + esc(localRunning ? normalRouteLabel : '—') + '</span></div>' +
         T('<div class="kv-row"><span class="kv-label">已转发查询</span><span class="kv-value">') + (lp.queries || 0) + T(' <span class="kv-dim">（成功 ') + (lp.success || 0) + T(' / 失败 ') + (lp.failed || 0) + '）</span></span></div>' +
         T('<div class="kv-row"><span class="kv-label">最近延迟</span><span class="kv-value">') + (lp.last_latency_ms !== null && lp.last_latency_ms !== undefined ? Math.round(lp.last_latency_ms) + ' ms' : '—') + '</span></div>' +
         T('<div class="kv-row"><span class="kv-label">最近一次错误</span><span class="kv-value ') + (lp.last_error ? 'bad' : '') + '">' + esc(lp.last_error || T('无')) + '</span></div>' +
+        T('<div class="kv-row"><span class="kv-label">规则库</span><span class="kv-value ') + (rulesReady ? '' : 'bad') + '">' + esc(rulesSummary) + '</span></div>' +
+        T('<div class="kv-row"><span class="kv-label">规则更新时间</span><span class="kv-value">') + esc(rulesUpdated) + (rules.last_error ? T(' · 最近更新失败：') + esc(rules.last_error) : '') + '</span></div>' +
         T('<div class="kv-row"><span class="kv-label">启动时间</span><span class="kv-value">') + esc(fmtFull(lp.started_at)) + '</span></div>' +
       '</div>' +
       '<div class="panel-actions">' +
-        T('<label class="inline-select"><span>上游服务商（只列境外）</span><select class="input input-sm" data-lp-provider') + (busy ? ' disabled' : '') + '>' + providerOptions(lpProvider, false, true) + '</select></label>' +
-        '<button class="btn btn-primary btn-sm" type="button" data-action="lp-apply"' + ((busy || !lpCanEnable) ? ' disabled' : '') + ' title="' + (!lpCanEnable ? T('请先配置并打开本地 HTTP / SOCKS5 代理') : '') + '">' + icon(localRunning ? 'refresh' : 'power') + (localRunning ? T('切换上游') : T('开启本地 DNS 转发')) + '</button>' +
+        T('<label class="inline-select"><span>转发模式</span><select class="input input-sm" data-lp-mode') + (busy ? ' disabled' : '') + '>' +
+          '<option value="split"' + (lpMode === 'split' ? ' selected' : '') + '>' + T('智能分流（国内 + 国外）') + '</option>' +
+          '<option value="single"' + (lpMode === 'single' ? ' selected' : '') + '>' + T('单上游（仅境外）') + '</option>' +
+        '</select></label>' +
+        (lpMode === 'split'
+          ? T('<label class="inline-select"><span>国内上游（直连）</span><select class="input input-sm" data-lp-domestic') + (busy ? ' disabled' : '') + '>' + providerOptions(lpDomestic, false, false, true) + '</select></label>' +
+            T('<label class="inline-select"><span>国外上游（走代理）</span><select class="input input-sm" data-lp-provider') + (busy ? ' disabled' : '') + '>' + providerOptions(lpProvider, false, true) + '</select></label>'
+          : T('<label class="inline-select"><span>上游服务商（只列境外）</span><select class="input input-sm" data-lp-provider') + (busy ? ' disabled' : '') + '>' + providerOptions(lpProvider, false, true) + '</select></label>') +
+        '<button class="btn btn-primary btn-sm" type="button" data-action="lp-apply"' + ((busy || !lpCanEnable) ? ' disabled' : '') + ' title="' + (!lpCanEnable ? T('请先在「代理 / 联网方式」里选本地代理或透明代理并保存') : '') + '">' + icon(localRunning ? 'refresh' : 'power') + (localRunning ? (lpMode === 'split' ? T('应用分流配置') : T('切换上游')) : (lpMode === 'split' ? T('开启智能分流') : T('开启本地 DNS 转发'))) + '</button>' +
         (localRunning ? '<button class="btn btn-ghost btn-sm" type="button" data-action="lp-restart"' + (busy ? ' disabled' : '') + '>' + icon('refresh') + T('重新启动</button>') : '') +
+        '<button class="btn btn-ghost btn-sm" type="button" data-action="lp-rules-update"' + (busy ? ' disabled' : '') + '>' + icon(busy === 'lrules' ? 'refresh' : 'globe', busy === 'lrules' ? 'spin' : '') + (busy === 'lrules' ? T('更新规则中…') : T('更新分流规则')) + '</button>' +
         ((localRunning || localMode) ? '<button class="btn btn-danger-ghost btn-sm" type="button" data-action="lp-disable"' + (busy ? ' disabled' : '') + '>' + icon('ban') + T('关闭并恢复原 DNS</button>') : '') +
       '</div>' +
-      '<div class="footnote">' + icon('alert') + T('<span>本地模式下，系统把这台电脑的查询发给 <code>127.0.0.1:53</code>，这一段只在电脑内部走，不会出网卡；发到外面的，是经过代理的 HTTPS（443）加密查询。开启前程序会先检查代理端口能不能连上，以及能不能通过代理查到结果。运行期间代理设置会锁住，免得误改导致上不了网。这个模式需要程序一直开着并占用 53 端口；如果 53 端口被别的 DNS 软件占了，会启动失败。</span></div>') +
+      '<div class="footnote">' + icon('alert') + T('<span>本地模式下，系统把这台电脑的查询发给 <code>127.0.0.1:53</code>，这一段只在电脑内部走，不会出网卡；发到外面的，是经过代理的 HTTPS（443）加密查询。开启前程序会先检查国内上游直连是否可用、代理端口能不能连上，以及能不能通过代理查到境外结果。运行期间代理设置会锁住，免得误改导致上不了网。这个模式需要程序一直开着并占用 53 端口；如果 53 端口被别的 DNS 软件占了，会启动失败。</span></div>') +
     '</section>';
     }
 
@@ -1264,6 +1465,7 @@
   function render() {
     if (!S) return;
     renderChrome();
+    renderHomePage();
     renderDnsPage();
     renderSpeedPage();
     renderLeakPage();
@@ -1350,6 +1552,24 @@
       return;
     }
     applyProvider(id, { auto: true });
+  }
+
+  function homePowerToggle() {
+    if (ui.busy || !S) return;
+    if (protectionOn()) {
+      toggleDnsProtection();
+      return;
+    }
+    const p = S.proxy || {};
+    const lp = S.local_proxy || {};
+    if (proxyUsable(p)) {
+      ui.lpMode = 'split';
+      ui.lpDomestic = ui.lpDomestic || lp.domestic_provider_id || 'alidns';
+      ui.lpProvider = ui.lpProvider || lp.foreign_provider_id || lp.upstream_provider_id || 'cloudflare';
+      lpApply();
+      return;
+    }
+    toggleDnsProtection();
   }
 
   async function applyProvider(id, options) {
@@ -1527,26 +1747,32 @@
   async function saveProxy() {
     if (ui.busy || !ui.proxyForm) return;
     const f = ui.proxyForm;
+    const transparent = f.mode === 'transparent';
     const portNum = parseInt(String(f.port || '').trim(), 10);
-    if (String(f.host || '').trim() === '') {
-      toast('warn', T('请填写代理地址'), T('比如 127.0.0.1，或者直接粘贴 http://127.0.0.1:7890'));
-      return;
-    }
-    if (!Number.isFinite(portNum) || portNum <= 0 || portNum > 65535) {
-      toast('warn', T('代理端口不对'), T('请填 1 到 65535 之间的端口号，比如 7890'));
-      return;
+    if (!transparent) {
+      if (String(f.host || '').trim() === '') {
+        toast('warn', T('请填写代理地址'), T('比如 127.0.0.1，或者直接粘贴 http://127.0.0.1:7890'));
+        return;
+      }
+      if (!Number.isFinite(portNum) || portNum <= 0 || portNum > 65535) {
+        toast('warn', T('代理端口不对'), T('请填 1 到 65535 之间的端口号，比如 7890'));
+        return;
+      }
     }
     ui.busy = 'proxy';
     render();
     const body = {
-      enabled: !!f.enabled,
-      type: f.type === 'socks5' ? 'socks5' : 'http',
-      host: String(f.host).trim(),
-      port: portNum,
-      username: f.username || '',
+      mode: transparent ? 'transparent' : 'proxy',
+      enabled: transparent ? true : !!f.enabled,
     };
-    if (f.password) body.password = f.password;
-    if (f.clearPassword) body.clear_password = true;
+    if (!transparent) {
+      body.type = f.type === 'socks5' ? 'socks5' : 'http';
+      body.host = String(f.host).trim();
+      body.port = portNum;
+      body.username = f.username || '';
+      if (f.password) body.password = f.password;
+      if (f.clearPassword) body.clear_password = true;
+    }
     let res = null;
     let errMsg = null;
     try {
@@ -1635,9 +1861,15 @@
 
   async function lpApply() {
     if (ui.busy) return;
+    const mode = ui.lpMode === 'split' ? 'split' : 'single';
     const pid = ui.lpProvider || '';
+    const domestic = ui.lpDomestic || '';
     if (!pid) {
       toast('warn', T('先选一个上游服务商'), T('本地 DNS 转发需要选一个境外的 DNS 服务商'));
+      return;
+    }
+    if (mode === 'split' && !domestic) {
+      toast('warn', T('先选一个国内上游服务商'), T('智能分流需要同时选择国内直连的 DNS 服务商'));
       return;
     }
     ui.busy = 'localproxy';
@@ -1645,7 +1877,7 @@
     let res = null;
     let errMsg = null;
     try {
-      res = await api('/api/local_proxy', { method: 'POST', body: { enable: true, provider_id: pid } });
+      res = await api('/api/local_proxy', { method: 'POST', body: { enable: true, mode: mode, provider_id: pid, domestic_provider_id: domestic } });
     } catch (err) {
       errMsg = err.message;
     }
@@ -1653,7 +1885,7 @@
     if (res && res.state) S = res.state;
     render();
     if (res && res.ok) {
-      toast('success', T('本地 DNS 转发已开启'), res.message || T('系统 DNS 已改成 127.0.0.1 / ::1，本机 53 端口正在转发查询'));
+      toast('success', mode === 'split' ? T('智能分流已开启') : T('本地 DNS 转发已开启'), res.message || T('系统 DNS 已改成 127.0.0.1 / ::1，本机 53 端口正在转发查询'));
       window.setTimeout(() => { if (S && !ui.busy) runLeakCheck({ auto: true }); }, 300);
     } else {
       toast('error', T('开启本地 DNS 转发失败'), (res && res.error) || errMsg || T('请检查 53 端口是不是被占用了'));
@@ -1662,14 +1894,17 @@
 
   async function lpRestart() {
     if (ui.busy) return;
-    const pid = ui.lpProvider || (S.local_proxy && S.local_proxy.upstream_provider_id) || '';
+    const lp = S.local_proxy || {};
+    const mode = (lp.mode === 'split' || ui.lpMode === 'split') ? 'split' : 'single';
+    const pid = ui.lpProvider || lp.foreign_provider_id || lp.upstream_provider_id || '';
+    const domestic = ui.lpDomestic || lp.domestic_provider_id || '';
     ui.busy = 'localproxy';
     render();
     let res = null;
     let errMsg = null;
     try {
       await api('/api/local_proxy', { method: 'POST', body: { enable: false } });
-      res = await api('/api/local_proxy', { method: 'POST', body: { enable: true, provider_id: pid } });
+      res = await api('/api/local_proxy', { method: 'POST', body: { enable: true, mode: mode, provider_id: pid, domestic_provider_id: domestic } });
     } catch (err) {
       errMsg = err.message;
     }
@@ -1680,6 +1915,27 @@
       toast('success', T('本地 DNS 转发已重启'), res.message || T('本地转发服务已经重新启动'));
     } else {
       toast('error', T('重启失败'), (res && res.error) || errMsg || T('请检查网络和 53 端口'));
+    }
+  }
+
+  async function lpUpdateRules() {
+    if (ui.busy) return;
+    ui.busy = 'lrules';
+    render();
+    let res = null;
+    let errMsg = null;
+    try {
+      res = await api('/api/rules/update', { method: 'POST', body: {} });
+    } catch (err) {
+      errMsg = err.message;
+    }
+    ui.busy = null;
+    if (res && res.state) S = res.state;
+    render();
+    if (res && res.ok) {
+      toast('success', T('分流规则已更新'), T('国内域名 ') + ((S.rules && S.rules.domestic_domains) || 0) + T(' 条，国外域名 ') + ((S.rules && S.rules.foreign_domains) || 0) + T(' 条，中国 IP 段 ') + ((S.rules && S.rules.cn_ip_ranges) || 0) + T(' 段'));
+    } else {
+      toast('error', T('更新分流规则失败'), (res && res.error) || errMsg || T('请检查网络或本地代理后重试'));
     }
   }
 
@@ -1816,7 +2072,7 @@
   }
 
   function setPage(page) {
-    if (!PAGE_META[page]) page = 'dns';
+    if (!PAGE_META[page]) page = 'home';
     ui.page = page;
     const hash = '#/' + page;
     if (window.location.hash !== hash) {
@@ -1924,7 +2180,7 @@
   /* ------------------------------------------------------------ 启动与事件 */
   async function boot(showError) {
     const hash = (window.location.hash || '').replace(/^#\/?/, '');
-    ui.page = PAGE_META[hash] ? hash : 'dns';
+    ui.page = PAGE_META[hash] ? hash : 'home';
     try {
       S = await api('/api/state');
       seedProxyForm(true);
@@ -1970,6 +2226,8 @@
         applyProvider(target.getAttribute('data-id'));
       } else if (action === 'dns-toggle') {
         toggleDnsProtection();
+      } else if (action === 'home-power-toggle') {
+        homePowerToggle();
       } else if (action === 'autostart-toggle') {
         toggleAutostart();
       } else if (action === 'toggle-panel') {
@@ -2001,11 +2259,14 @@
       } else if (action === 'diagnose') {
         runDiagnose();
       } else if (action === 'lp-apply') {
+        if (target.getAttribute('data-mode') === 'split') ui.lpMode = 'split';
         lpApply();
       } else if (action === 'lp-restart') {
         lpRestart();
       } else if (action === 'lp-disable') {
         lpDisable();
+      } else if (action === 'lp-rules-update') {
+        lpUpdateRules();
       } else if (action === 'test') {
         runTest();
       } else if (action === 'leakcheck') {
@@ -2043,6 +2304,7 @@
       if (field && ui.proxyForm) {
         if (field === 'enabled') ui.proxyForm.enabled = !!t.checked;
         else if (field === 'clearPassword') ui.proxyForm.clearPassword = !!t.checked;
+        else if (field === 'mode') { ui.proxyForm.mode = t.value === 'transparent' ? 'transparent' : 'proxy'; render(); }
         else if (field === 'type') ui.proxyForm.type = t.value === 'socks5' ? 'socks5' : 'http';
         else if (field === 'host' || field === 'port' || field === 'username') ui.proxyForm[field] = t.value;
         return;
@@ -2055,6 +2317,15 @@
         ui.lpProvider = t.value || '';
         return;
       }
+      if (t.hasAttribute && t.hasAttribute('data-lp-mode')) {
+        ui.lpMode = t.value === 'split' ? 'split' : 'single';
+        render();
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-lp-domestic')) {
+        ui.lpDomestic = t.value || '';
+        return;
+      }
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && ui.overlay && ui.overlay.type !== 'loading') {
@@ -2063,7 +2334,7 @@
     });
     window.addEventListener('hashchange', () => {
       const hash = (window.location.hash || '').replace(/^#\/?/, '');
-      const page = PAGE_META[hash] ? hash : 'dns';
+      const page = PAGE_META[hash] ? hash : 'home';
       if (page !== ui.page) {
         ui.page = page;
         render();

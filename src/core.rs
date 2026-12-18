@@ -24,6 +24,8 @@ pub struct LocalRuntimeInfo {
     pub running: bool,
     pub simulated: bool,
     pub upstream_id: Option<String>,
+    pub mode: Option<String>,
+    pub domestic_upstream_id: Option<String>,
     pub error: Option<String>,
 }
 
@@ -38,8 +40,12 @@ struct Inner {
 struct LocalSlot {
     service: Option<LocalDnsService>,
     sim_running: Option<&'static Provider>,
+    sim_domestic: Option<&'static Provider>,
+    sim_mode: Option<String>,
     sim_started_at: String,
     upstream_id: Option<String>,
+    domestic_id: Option<String>,
+    mode: Option<String>,
     last_error: Option<String>,
     restart_error: Option<String>,
 }
@@ -425,8 +431,12 @@ impl Core {
             local: Mutex::new(LocalSlot {
                 service: None,
                 sim_running: None,
+                sim_domestic: None,
+                sim_mode: None,
                 sim_started_at: String::new(),
                 upstream_id: None,
+                domestic_id: None,
+                mode: None,
                 last_error: None,
                 restart_error: None,
             }),
@@ -439,8 +449,46 @@ impl Core {
             autostart_cache: Mutex::new(Value::Null),
         });
         core.refresh_locked(true);
+        crate::rules::init(&core.data_dir);
         core.try_restore_local_from_state();
         core
+    }
+
+    /// 供规则更新线程读取当前本地代理配置。
+    pub fn rules_proxy_endpoint(&self) -> Option<ProxyEndpoint> {
+        let inner = self.inner.lock();
+        inner.store.state().proxy.endpoint()
+    }
+
+    /// 手动更新分流规则；成功后会清空本地 DNS 缓存，让新规则立即生效。
+    pub fn update_rules(&self) -> Value {
+        let proxy = self.rules_proxy_endpoint();
+        let res = crate::rules::update_now(proxy);
+        let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ok {
+            {
+                let slot = self.local.lock();
+                if let Some(s) = slot.service.as_ref() {
+                    s.clear_cache();
+                }
+            }
+            self.notify();
+        }
+        if ok {
+            json!({
+                "ok": true,
+                "message": res.get("message").cloned().unwrap_or(json!("分流规则已更新")),
+                "rules": crate::rules::status(),
+                "state": self.get_public_state(),
+            })
+        } else {
+            json!({
+                "ok": false,
+                "error": res.get("error").cloned().unwrap_or(json!("更新分流规则失败")),
+                "rules": crate::rules::status(),
+                "state": self.get_public_state(),
+            })
+        }
     }
 
     pub fn add_listener(&self, f: StateListener) {
@@ -474,6 +522,8 @@ impl Core {
                 running: true,
                 simulated: true,
                 upstream_id: Some(p.id.to_string()),
+                mode: slot.sim_mode.clone().or_else(|| Some("single".to_string())),
+                domestic_upstream_id: slot.sim_domestic.map(|d| d.id.to_string()),
                 error: None,
             };
         }
@@ -482,6 +532,8 @@ impl Core {
                 running: s.is_running(),
                 simulated: false,
                 upstream_id: slot.upstream_id.clone(),
+                mode: slot.mode.clone().or_else(|| Some("single".to_string())),
+                domestic_upstream_id: slot.domestic_id.clone(),
                 error: None,
             };
         }
@@ -489,6 +541,8 @@ impl Core {
             running: false,
             simulated: self.simulated,
             upstream_id: None,
+            mode: slot.mode.clone(),
+            domestic_upstream_id: slot.domestic_id.clone(),
             error: slot.restart_error.clone().or_else(|| slot.last_error.clone()),
         }
     }
@@ -509,6 +563,8 @@ impl Core {
                     running: true,
                     simulated: true,
                     upstream_id: Some(p.id.to_string()),
+                    mode: slot.sim_mode.clone().or_else(|| Some("single".to_string())),
+                    domestic_upstream_id: slot.sim_domestic.map(|d| d.id.to_string()),
                     error: None,
                 }
             } else if let Some(s) = slot.service.as_ref() {
@@ -516,6 +572,8 @@ impl Core {
                     running: s.is_running(),
                     simulated: false,
                     upstream_id: slot.upstream_id.clone(),
+                    mode: slot.mode.clone().or_else(|| Some("single".to_string())),
+                    domestic_upstream_id: slot.domestic_id.clone(),
                     error: None,
                 }
             } else {
@@ -523,6 +581,8 @@ impl Core {
                     running: false,
                     simulated: self.simulated,
                     upstream_id: None,
+                    mode: slot.mode.clone(),
+                    domestic_upstream_id: slot.domestic_id.clone(),
                     error: slot.restart_error.clone().or_else(|| slot.last_error.clone()),
                 }
             }
@@ -560,19 +620,26 @@ impl Core {
         let slot = self.local.lock();
         let sim = self.simulated;
         let mut stats = json!({
-            "queries": 0, "success": 0, "failed": 0, "last_error": null, "last_latency_ms": null, "started_at": null, "listen": [],
+            "queries": 0, "success": 0, "failed": 0, "domestic_queries": 0, "foreign_queries": 0, "ip_fallback_queries": 0,
+            "last_error": null, "last_latency_ms": null, "started_at": null, "listen": [],
         });
         if let Some(s) = slot.service.as_ref() {
             stats = s.stats_json();
         } else if slot.sim_running.is_some() {
+            let (dq, fq, iq) = if slot.sim_mode.as_deref() == Some("split") { (16, 7, 1) } else { (0, 24, 0) };
             stats = json!({
-                "queries": 24, "success": 24, "failed": 0, "last_error": null, "last_latency_ms": 22.6,
+                "queries": 24, "success": 24, "failed": 0, "domestic_queries": dq, "foreign_queries": fq, "ip_fallback_queries": iq,
+                "last_error": null, "last_latency_ms": 22.6,
                 "started_at": if slot.sim_started_at.is_empty() { Value::Null } else { Value::String(slot.sim_started_at.clone()) },
                 "listen": ["127.0.0.1:53", "[::1]:53"],
             });
         }
-        let upstream = info.upstream_id.as_deref().and_then(get_provider);
         let enabled_flag = state.local_proxy.as_ref().and_then(|v| v.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(false);
+        let mode = info
+            .mode
+            .clone()
+            .or_else(|| state.local_proxy.as_ref().and_then(|v| v.get("mode")).and_then(|v| v.as_str()).map(|s| s.to_string()))
+            .unwrap_or_else(|| "single".to_string());
         let upstream_out = if info.running {
             info.upstream_id.clone()
         } else if enabled_flag || info.error.is_some() {
@@ -586,21 +653,49 @@ impl Core {
         } else {
             None
         };
-        let upstream = upstream.or_else(|| upstream_out.as_deref().and_then(get_provider));
+        let domestic_out = if mode == "split" {
+            info.domestic_upstream_id.clone().or_else(|| {
+                state
+                    .local_proxy
+                    .as_ref()
+                    .and_then(|v| v.get("domestic_provider_id"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+            })
+        } else {
+            None
+        };
+        let upstream = upstream_out.as_deref().and_then(get_provider);
+        let domestic = domestic_out.as_deref().and_then(get_provider);
         json!({
             "running": info.running,
             "simulated": sim,
+            "mode": mode,
             "listen": stats.get("listen").cloned().unwrap_or(json!([])),
             "upstream_provider_id": upstream_out,
             "upstream_name": upstream.map(|p| p.name.to_string()),
+            "foreign_provider_id": json!(if mode == "split" { upstream_out.clone() } else { None }),
+            "foreign_name": if mode == "split" { upstream.map(|p| p.name.to_string()) } else { None },
+            "domestic_provider_id": domestic_out,
+            "domestic_name": domestic.map(|p| p.name.to_string()),
             "queries": stats.get("queries").cloned().unwrap_or(json!(0)),
             "success": stats.get("success").cloned().unwrap_or(json!(0)),
             "failed": stats.get("failed").cloned().unwrap_or(json!(0)),
+            "domestic_queries": stats.get("domestic_queries").cloned().unwrap_or(json!(0)),
+            "foreign_queries": stats.get("foreign_queries").cloned().unwrap_or(json!(0)),
+            "ip_fallback_queries": stats.get("ip_fallback_queries").cloned().unwrap_or(json!(0)),
             "last_error": stats.get("last_error").cloned().unwrap_or(Value::Null),
             "last_latency_ms": stats.get("last_latency_ms").cloned().unwrap_or(Value::Null),
             "started_at": stats.get("started_at").cloned().unwrap_or(Value::Null),
             "error": info.error,
             "enabled": enabled_flag,
+            "via": if state.proxy.is_transparent() {
+                "transparent"
+            } else if state.proxy.endpoint().is_some() {
+                "local_proxy"
+            } else {
+                "direct"
+            },
         })
     }
 
@@ -635,6 +730,7 @@ impl Core {
             "capabilities": backend.capabilities(),
             "proxy": state.proxy.public_json(),
             "local_proxy": local_json,
+            "rules": crate::rules::status(),
             "autostart": autostart_json,
             "diagnose": state.diagnose,
             "meta": {
@@ -1511,6 +1607,55 @@ impl Core {
             Some(p) => p,
             None => return json!({ "ok": false, "error": "未知的服务商" }),
         };
+        if cfg.is_transparent() {
+            if self.simulated {
+                return json!({
+                    "ok": true,
+                    "reachable": true,
+                    "latency_ms": 18.0,
+                    "endpoint_latency_ms": Value::Null,
+                    "error_code": Value::Null,
+                    "error": Value::Null,
+                    "advice": Value::Null,
+                    "provider_id": provider.id,
+                    "provider_name": provider.name,
+                    "via_proxy": false,
+                    "transparent": true,
+                    "proxy": cfg.public_json(),
+                });
+            }
+            let ip = provider.effective_probe_ips().first().copied().unwrap_or("").to_string();
+            return match probe::probe_once(&ip, provider.probe_host, provider.probe_path, 4.0, None) {
+                Ok(ms) => json!({
+                    "ok": true,
+                    "reachable": true,
+                    "latency_ms": ms,
+                    "endpoint_latency_ms": Value::Null,
+                    "error_code": Value::Null,
+                    "error": Value::Null,
+                    "advice": Value::Null,
+                    "provider_id": provider.id,
+                    "provider_name": provider.name,
+                    "via_proxy": false,
+                    "transparent": true,
+                    "proxy": cfg.public_json(),
+                }),
+                Err(e) => json!({
+                    "ok": false,
+                    "reachable": true,
+                    "latency_ms": Value::Null,
+                    "endpoint_latency_ms": Value::Null,
+                    "error_code": e.code,
+                    "error": e.error,
+                    "advice": e.advice,
+                    "provider_id": provider.id,
+                    "provider_name": provider.name,
+                    "via_proxy": false,
+                    "transparent": true,
+                    "proxy": cfg.public_json(),
+                }),
+            };
+        }
         if cfg.host.trim().is_empty() || cfg.port == 0 {
             return json!({ "ok": false, "error": "请先填好代理地址和端口" });
         }
@@ -1631,20 +1776,26 @@ impl Core {
             s.stop();
         }
         slot.sim_running = None;
+        slot.sim_domestic = None;
+        slot.sim_mode = None;
         slot.upstream_id = None;
+        slot.domestic_id = None;
+        slot.mode = None;
         slot.restart_error = None;
     }
 
     fn try_restore_local_from_state(&self) {
-        let (enabled, provider_id) = {
+        let (enabled, provider_id, mode, domestic_id) = {
             let inner = self.inner.lock();
             let st = inner.store.state();
             match st.local_proxy.as_ref() {
                 Some(v) => (
                     v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false),
                     v.get("provider_id").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    v.get("mode").and_then(|x| x.as_str()).unwrap_or("single").to_string(),
+                    v.get("domestic_provider_id").and_then(|x| x.as_str()).map(|s| s.to_string()),
                 ),
-                None => (false, None),
+                None => (false, None, "single".to_string(), None),
             }
         };
         if !enabled {
@@ -1653,11 +1804,25 @@ impl Core {
         let Some(provider) = provider_id.as_deref().and_then(get_provider) else {
             return;
         };
+        let is_split = mode == "split";
+        let domestic = if is_split {
+            domestic_id.as_deref().and_then(get_provider)
+        } else {
+            None
+        };
+        if is_split && domestic.is_none() {
+            self.log("恢复本地 DNS 分流失败：没有找到国内上游");
+            return;
+        }
         if self.simulated {
             let mut slot = self.local.lock();
             slot.sim_running = Some(provider);
+            slot.sim_domestic = domestic;
+            slot.sim_mode = Some(mode.clone());
             slot.sim_started_at = now_iso();
             slot.upstream_id = Some(provider.id.to_string());
+            slot.domestic_id = domestic.map(|p| p.id.to_string());
+            slot.mode = Some(mode);
             slot.restart_error = None;
             drop(slot);
             self.refresh_locked(true);
@@ -1667,15 +1832,35 @@ impl Core {
             let inner = self.inner.lock();
             inner.store.state().proxy.endpoint()
         };
-        match LocalDnsService::start(provider, proxy_ep) {
+        let started = if let Some(dom) = domestic {
+            LocalDnsService::start_split(dom, provider, proxy_ep)
+        } else {
+            LocalDnsService::start(provider, proxy_ep)
+        };
+        match started {
             Ok(svc) => {
                 let mut slot = self.local.lock();
                 slot.service = Some(svc);
                 slot.upstream_id = Some(provider.id.to_string());
+                slot.domestic_id = domestic.map(|p| p.id.to_string());
+                slot.mode = Some(mode.clone());
                 slot.restart_error = None;
                 drop(slot);
                 self.refresh_locked(true);
-                self.log(&format!("已恢复本地 DNS 代理（上游 {}）", provider.name));
+                if is_split {
+                    let via_word = {
+                        let inner = self.inner.lock();
+                        if inner.store.state().proxy.is_transparent() { "透明代理" } else { "本地代理" }
+                    };
+                    self.log(&format!(
+                        "已恢复本地 DNS 分流（国内 {} 直连，国外 {} 经{}）",
+                        domestic.map(|p| p.name).unwrap_or("—"),
+                        provider.name,
+                        via_word
+                    ));
+                } else {
+                    self.log(&format!("已恢复本地 DNS 代理（上游 {}）", provider.name));
+                }
             }
             Err(e) => {
                 self.log(&format!("恢复本地 DNS 代理失败：{}", e));
@@ -1711,7 +1896,39 @@ impl Core {
             return self.local_proxy_disable_locked();
         }
         let provider_id = payload.get("provider_id").and_then(|v| v.as_str()).unwrap_or("");
-        self.local_proxy_enable_locked(provider_id)
+        let mode = payload.get("mode").and_then(|v| v.as_str()).unwrap_or("single");
+        if mode == "split" {
+            let domestic_id = payload.get("domestic_provider_id").and_then(|v| v.as_str()).unwrap_or("");
+            return self.local_proxy_enable_locked(provider_id, Some(domestic_id));
+        }
+        self.local_proxy_enable_locked(provider_id, None)
+    }
+
+    /// 分流模式下的国内上游：必须是国内服务商，并且直连 DoH 探测可用。
+    fn validate_domestic_provider(&self, provider: &'static Provider) -> Result<(), String> {
+        if provider.region != "cn" {
+            return Err(format!(
+                "分流里的国内上游必须选国内服务商，现在选的是「{}」。",
+                provider.name
+            ));
+        }
+        if self.simulated {
+            return Ok(());
+        }
+        let probe_res = probe::probe_provider(provider, 4.0, None);
+        let ok = probe_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !ok {
+            let detail = probe_res
+                .get("error")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("直连这个国内加密 DNS 失败");
+            return Err(format!(
+                "国内上游 {} 直连不通：{}。请检查当前网络，或者换一个国内服务商。",
+                provider.name, detail
+            ));
+        }
+        Ok(())
     }
 
     /// 校验本地 DNS 代理的启用前置条件：仅境外服务商 + 已启用本地代理 + 端点可达 + 经代理 DoH 可通。
@@ -1726,6 +1943,26 @@ impl Core {
             let inner = self.inner.lock();
             inner.store.state().proxy.clone()
         };
+        if cfg.is_transparent() {
+            if self.simulated {
+                return Ok(None);
+            }
+            let probe_res = probe::probe_provider(provider, 4.0, None);
+            let ok = probe_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !ok {
+                let detail = probe_res
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("无法直连这个加密 DNS");
+                let ip = provider.effective_probe_ips().first().copied().unwrap_or("");
+                return Err(format!(
+                    "当前选的是透明代理 / 直连模式，但程序直接连不上 {} 的加密 DNS：{}。请确认透明代理（TUN / 全局模式）已经接管发往 {}:443 的流量，节点也能访问该服务商。",
+                    provider.name, detail, ip
+                ));
+            }
+            return Ok(None);
+        }
         let Some(ep) = cfg.endpoint() else {
             return Err(
                 "开本地 DNS 转发之前，得先有能用的本地代理。请在上面「本地 HTTP / SOCKS5 代理」里填好地址和端口，打开「启用本地代理」并保存，再点「测试连接」确认能连上这个境外 DNS。"
@@ -1760,49 +1997,110 @@ impl Core {
         Ok(Some(ep))
     }
 
-    fn local_proxy_enable_locked(&self, provider_id: &str) -> Value {
+    fn local_proxy_state_json(provider: &'static Provider, domestic: Option<&'static Provider>, is_split: bool) -> Value {
+        if is_split {
+            json!({
+                "enabled": true,
+                "mode": "split",
+                "provider_id": provider.id,
+                "domestic_provider_id": domestic.map(|p| p.id),
+                "restart_error": Value::Null,
+            })
+        } else {
+            json!({
+                "enabled": true,
+                "mode": "single",
+                "provider_id": provider.id,
+                "restart_error": Value::Null,
+            })
+        }
+    }
+
+    fn local_proxy_enable_locked(&self, provider_id: &str, domestic_id: Option<&str>) -> Value {
         if let Err(e) = self.caps_check() {
             return json!({ "ok": false, "error": e });
         }
         let Some(provider) = get_provider(provider_id) else {
             return json!({ "ok": false, "error": "未知的服务商" });
         };
-        // 防呆：本地 DNS 代理只用于境外 DoH；必须已配置并启用本地 HTTP/SOCKS5 代理，
-        // 且代理端点可达、经代理的 DoH 探测成功后才允许启用（或切换上游）。
+        let is_split = domestic_id.is_some();
+        let domestic = if let Some(dom_id) = domestic_id {
+            let Some(dom) = get_provider(dom_id) else {
+                return json!({ "ok": false, "error": "未知的国内上游服务商" });
+            };
+            if let Err(e) = self.validate_domestic_provider(dom) {
+                return json!({ "ok": false, "error": e });
+            }
+            Some(dom)
+        } else {
+            None
+        };
+        let via_transparent = {
+            let inner = self.inner.lock();
+            inner.store.state().proxy.is_transparent()
+        };
+        let route_word = if via_transparent { "透明代理" } else { "本地代理" };
+        // 防呆：境外上游必须已配置并启用本地 HTTP/SOCKS5 代理，或选择透明代理模式；
+        // 探测成功后才允许启用（或切换上游）。
         let proxy_ep = match self.validate_local_proxy_for(provider) {
             Ok(ep) => ep,
             Err(e) => return json!({ "ok": false, "error": e }),
         };
         let info = self.local_runtime_info();
-        // 已在运行：切换上游（或重复启用）
+        // 已在运行：切换上游 / 模式（或重复启用）
         if info.running {
-            let current_upstream = info.upstream_id.as_deref();
-            if current_upstream == Some(provider.id) {
+            let current_mode = info.mode.clone().unwrap_or_else(|| "single".to_string());
+            let same = info.upstream_id.as_deref() == Some(provider.id)
+                && current_mode == if is_split { "split" } else { "single" }
+                && (!is_split || info.domestic_upstream_id.as_deref() == domestic.map(|p| p.id));
+            if same {
                 return json!({
                     "ok": true,
-                    "message": format!("本地 DNS 转发已经在运行（上游 {}）", provider.name),
+                    "message": if is_split {
+                        format!("本地 DNS 分流已经在运行（国内 {} / 国外 {}）", domestic.map(|p| p.name).unwrap_or("—"), provider.name)
+                    } else {
+                        format!("本地 DNS 转发已经在运行（上游 {}）", provider.name)
+                    },
                     "state": self.get_public_state(),
                 });
             }
             if self.simulated {
                 let mut slot = self.local.lock();
                 slot.sim_running = Some(provider);
+                slot.sim_domestic = domestic;
+                slot.sim_mode = Some(if is_split { "split".into() } else { "single".into() });
                 slot.upstream_id = Some(provider.id.to_string());
+                slot.domestic_id = domestic.map(|p| p.id.to_string());
+                slot.mode = Some(if is_split { "split".into() } else { "single".into() });
             } else {
-                let slot = self.local.lock();
-                if let Some(s) = slot.service.as_ref() {
-                    s.update_config(provider, proxy_ep);
-                }
-                drop(slot);
                 let mut slot = self.local.lock();
+                if let Some(s) = slot.service.as_ref() {
+                    if let Some(dom) = domestic {
+                        s.update_split_config(dom, provider, proxy_ep);
+                    } else {
+                        s.update_config(provider, proxy_ep);
+                    }
+                }
                 slot.upstream_id = Some(provider.id.to_string());
+                slot.domestic_id = domestic.map(|p| p.id.to_string());
+                slot.mode = Some(if is_split { "split".into() } else { "single".into() });
             }
+            let message = if is_split {
+                format!(
+                    "本地 DNS 分流已切换（国内 {} 直连 / 国外 {} 经{}）",
+                    domestic.map(|p| p.name).unwrap_or("—"),
+                    provider.name,
+                    route_word
+                )
+            } else {
+                format!("本地 DNS 转发的上游已经换成 {}", provider.name)
+            };
             {
                 let mut inner = self.inner.lock();
                 let st = inner.store.state_mut();
                 st.managed_provider = Some(provider.id.to_string());
-                st.local_proxy = Some(json!({ "enabled": true, "provider_id": provider.id, "restart_error": Value::Null }));
-                st.push_history("apply", true, &format!("本地 DNS 转发的上游已经换成 {}", provider.name));
+                st.local_proxy = Some(Self::local_proxy_state_json(provider, domestic, is_split));
+                st.push_history("apply", true, &message);
                 Self::bump(&mut inner);
                 let _ = inner.store.save();
             }
@@ -1811,7 +2109,7 @@ impl Core {
             self.notify();
             return json!({
                 "ok": true,
-                "message": format!("本地 DNS 转发的上游已经换成 {}", provider.name),
+                "message": message,
                 "warnings": warnings,
                 "state": self.get_public_state(),
             });
@@ -1829,16 +2127,27 @@ impl Core {
         if self.simulated {
             let mut slot = self.local.lock();
             slot.sim_running = Some(provider);
+            slot.sim_domestic = domestic;
+            slot.sim_mode = Some(if is_split { "split".into() } else { "single".into() });
             slot.sim_started_at = now_iso();
             slot.upstream_id = Some(provider.id.to_string());
+            slot.domestic_id = domestic.map(|p| p.id.to_string());
+            slot.mode = Some(if is_split { "split".into() } else { "single".into() });
             slot.last_error = None;
             slot.restart_error = None;
         } else {
-            match LocalDnsService::start(provider, proxy_ep) {
+            let started = if let Some(dom) = domestic {
+                LocalDnsService::start_split(dom, provider, proxy_ep)
+            } else {
+                LocalDnsService::start(provider, proxy_ep)
+            };
+            match started {
                 Ok(svc) => {
                     let mut slot = self.local.lock();
                     slot.service = Some(svc);
                     slot.upstream_id = Some(provider.id.to_string());
+                    slot.domestic_id = domestic.map(|p| p.id.to_string());
+                    slot.mode = Some(if is_split { "split".into() } else { "single".into() });
                     slot.last_error = None;
                     slot.restart_error = None;
                 }
@@ -1964,7 +2273,7 @@ impl Core {
             st.managed_provider = Some(provider.id.to_string());
             st.snapshot = Some(snapshot_value);
             st.applied_at = Some(now_iso());
-            st.local_proxy = Some(json!({ "enabled": true, "provider_id": provider.id, "restart_error": Value::Null }));
+            st.local_proxy = Some(Self::local_proxy_state_json(provider, domestic, is_split));
             st.last_apply_warnings = warnings.clone();
         }
         let runtime = self.refresh_locked(true);
@@ -1976,7 +2285,16 @@ impl Core {
                 warnings.push(w);
             }
         }
-        let history_text = format!("已启用 {} · 本地 DNS 转发", provider.name);
+        let history_text = if is_split {
+            format!(
+                "已启用智能分流 · 国内 {} 直连 / 国外 {} 经{}",
+                domestic.map(|p| p.name).unwrap_or("—"),
+                provider.name,
+                route_word
+            )
+        } else {
+            format!("已启用 {} · 本地 DNS 转发", provider.name)
+        };
         {
             let mut inner = self.inner.lock();
             let st = inner.store.state_mut();

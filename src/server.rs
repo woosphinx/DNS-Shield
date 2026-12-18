@@ -445,6 +445,7 @@ fn route_api(ctx: &ServerCtx, req: &Request, json_ct: &str) -> (u16, String, Vec
                 None => (200, json_ct.to_string(), json_bytes(&json!({"ok": false, "error": "缺少 enabled 参数"})), None),
             }
         }
+        ("POST", "/api/rules/update") => (200, json_ct.to_string(), json_bytes(&core.update_rules()), None),
         ("POST", "/api/show_window") => (200, json_ct.to_string(), json_bytes(&core.show_window()), None),
         ("GET", "/api/update") => (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "update": crate::update::status()})), None),
         ("POST", "/api/update/check") => (200, json_ct.to_string(), json_bytes(&crate::update::check_now()), None),

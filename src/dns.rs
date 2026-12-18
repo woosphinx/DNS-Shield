@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 
 use crate::util::random_hex;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// 构造一个标准 DNS 查询报文（RD=1，单问题），返回 (事务 ID 高/低字节, 报文)。
 pub fn build_dns_query(name: &str, qtype: u16) -> ([u8; 2], Vec<u8>) {
@@ -236,6 +236,103 @@ pub fn parse_dns_header(body: &[u8], expected_id: &[u8]) -> Result<(u8, u16), St
     }
     let rcode = (flags & 0x000F) as u8;
     Ok((rcode, flags))
+}
+
+/// 读取 DNS 报文中的第一个问题，返回 (小写域名, QTYPE)。
+pub fn extract_question(query: &[u8]) -> Option<(String, u16)> {
+    if query.len() < 12 {
+        return None;
+    }
+    let qdcount = u16::from_be_bytes([query[4], query[5]]) as usize;
+    if qdcount == 0 {
+        return None;
+    }
+    let mut offset = 12usize;
+    let mut labels: Vec<String> = Vec::new();
+    let mut jumps = 0usize;
+    let mut end: Option<usize> = None;
+    loop {
+        if offset >= query.len() {
+            return None;
+        }
+        let len = query[offset] as usize;
+        if len == 0 {
+            if end.is_none() {
+                end = Some(offset + 1);
+            }
+            break;
+        }
+        if len & 0xC0 == 0xC0 {
+            if offset + 1 >= query.len() {
+                return None;
+            }
+            if end.is_none() {
+                end = Some(offset + 2);
+            }
+            jumps += 1;
+            if jumps > 32 {
+                return None;
+            }
+            offset = (((len & 0x3F) as usize) << 8) | query[offset + 1] as usize;
+            continue;
+        }
+        if len > 63 || offset + 1 + len > query.len() {
+            return None;
+        }
+        labels.push(String::from_utf8_lossy(&query[offset + 1..offset + 1 + len]).to_ascii_lowercase());
+        offset += 1 + len;
+    }
+    let qend = end?;
+    if qend + 4 > query.len() {
+        return None;
+    }
+    let qtype = u16_at(query, qend)?;
+    Some((labels.join("."), qtype))
+}
+
+/// 读取应答报文中的 RCODE 与全部 A / AAAA 地址（用于判断解析结果是否落到中国大陆 IP）。
+pub fn response_ips(body: &[u8]) -> Result<(u8, Vec<IpAddr>), String> {
+    if body.len() < 12 {
+        return Err("DNS 响应过短".into());
+    }
+    let flags = u16::from_be_bytes([body[2], body[3]]);
+    if flags & 0x8000 == 0 {
+        return Err("不是 DNS 响应报文".into());
+    }
+    let rcode = (flags & 0x000F) as u8;
+    let qdcount = u16::from_be_bytes([body[4], body[5]]) as usize;
+    let ancount = u16::from_be_bytes([body[6], body[7]]) as usize;
+    let mut offset = 12usize;
+    for _ in 0..qdcount {
+        offset = skip_dns_name(body, offset)?;
+        offset += 4;
+        if offset > body.len() {
+            return Err("DNS 应答记录被截断".into());
+        }
+    }
+    let mut ips = Vec::new();
+    for _ in 0..ancount {
+        offset = skip_dns_name(body, offset)?;
+        if offset + 10 > body.len() {
+            return Err("DNS 应答记录被截断".into());
+        }
+        let rtype = u16_at(body, offset).unwrap_or(0);
+        let rclass = u16_at(body, offset + 2).unwrap_or(0);
+        let rdlength = u16_at(body, offset + 8).unwrap_or(0) as usize;
+        offset += 10;
+        if offset + rdlength > body.len() {
+            return Err("DNS 应答数据被截断".into());
+        }
+        if rclass == 1 && rtype == 1 && rdlength == 4 {
+            ips.push(IpAddr::V4(Ipv4Addr::new(body[offset], body[offset + 1], body[offset + 2], body[offset + 3])));
+        } else if rclass == 1 && rtype == 28 && rdlength == 16 {
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&body[offset..offset + 16]);
+            ips.push(IpAddr::V6(Ipv6Addr::from(octets)));
+        }
+        offset += rdlength;
+    }
+    Ok((rcode, ips))
 }
 
 /// 构造一个 SERVFAIL（RCODE=2）应答，用于本地 DNS 代理在上游失败时回应客户端。

@@ -17,6 +17,7 @@ mod probe;
 mod providers;
 mod proxy;
 mod region;
+mod rules;
 mod ps_scripts;
 mod server;
 mod store;
@@ -29,7 +30,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.1.1";
+pub const VERSION: &str = "1.2.0";
 
 #[derive(Default)]
 struct Args {
@@ -353,6 +354,8 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
 
     // 启动后后台检查 GitHub 最新版本；有新版本时前端会提示更新。
     update::start_auto_check();
+    let core_rules = core.clone();
+    rules::start_auto_update(move || core_rules.rules_proxy_endpoint());
 
     let window_enabled = !args.no_window && !args.serve;
     if window_enabled {

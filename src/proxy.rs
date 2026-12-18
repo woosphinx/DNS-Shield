@@ -19,6 +19,9 @@ pub struct ProxyConfig {
     pub port: u16,
     pub username: String,
     pub password: Option<String>,
+    /// "proxy" = 经本地 HTTP / SOCKS5 代理；"transparent" = 透明代理 / TUN，无需本地端口，程序直接连接目标地址。
+    #[serde(default)]
+    pub mode: String,
 }
 
 impl Default for ProxyConfig {
@@ -30,11 +33,20 @@ impl Default for ProxyConfig {
             port: 7890,
             username: String::new(),
             password: None,
+            mode: "proxy".into(),
         }
     }
 }
 
 impl ProxyConfig {
+    pub fn is_transparent(&self) -> bool {
+        self.mode.eq_ignore_ascii_case("transparent")
+    }
+
+    pub fn mode_name(&self) -> &'static str {
+        if self.is_transparent() { "transparent" } else { "proxy" }
+    }
+
     pub fn public_json(&self) -> Value {
         json!({
             "enabled": self.enabled,
@@ -43,12 +55,14 @@ impl ProxyConfig {
             "port": self.port,
             "username": self.username,
             "has_password": self.password.as_deref().map(|s| !s.is_empty()).unwrap_or(false),
+            "mode": self.mode_name(),
+            "transparent": self.is_transparent(),
         })
     }
 
-    /// 配置是否可用于建立隧道（启用且地址端口合法）。
+    /// 配置是否可用于建立隧道（启用且地址端口合法）。透明代理模式不使用本地端口，返回 None。
     pub fn endpoint(&self) -> Option<ProxyEndpoint> {
-        if !self.enabled {
+        if self.is_transparent() || !self.enabled {
             return None;
         }
         if self.host.trim().is_empty() || self.port == 0 {
@@ -66,7 +80,8 @@ impl ProxyConfig {
     /// 用于比较“代理路由是否发生变化”。
     pub fn route_key(&self) -> String {
         format!(
-            "{}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            self.mode_name(),
             self.enabled,
             self.kind,
             self.host.trim().to_lowercase(),
@@ -130,8 +145,20 @@ fn validate_host(host: &str) -> Result<(), String> {
 /// 根据保存的配置与请求载荷规范化出新的代理配置。
 pub fn normalize_update(current: &ProxyConfig, payload: &Value) -> Result<ProxyConfig, String> {
     let mut next = current.clone();
+    if let Some(v) = payload.get("mode").and_then(|v| v.as_str()) {
+        let m = v.trim().to_lowercase();
+        match m.as_str() {
+            "transparent" | "tun" | "direct" => next.mode = "transparent".into(),
+            "proxy" | "local" | "http" | "socks5" | "" => next.mode = "proxy".into(),
+            other => return Err(format!("不支持的联网方式：{}", other)),
+        }
+    }
     if let Some(v) = payload.get("enabled") {
         next.enabled = v.as_bool().unwrap_or(false);
+    }
+    if next.is_transparent() {
+        // 透明代理不需要本地端口，启用状态随模式自动视为打开。
+        next.enabled = true;
     }
     if let Some(v) = payload.get("type").and_then(|v| v.as_str()) {
         let k = v.trim().to_lowercase();
@@ -204,12 +231,14 @@ pub fn normalize_update(current: &ProxyConfig, payload: &Value) -> Result<ProxyC
     if next.username.is_empty() {
         next.password = None;
     }
-    validate_host(&next.host)?;
-    if next.port == 0 {
-        return Err("代理端口要在 1 到 65535 之间".into());
-    }
-    if next.kind != "http" && next.kind != "socks5" {
-        return Err("不支持这种代理类型（只支持 http 和 socks5）".into());
+    if !next.is_transparent() {
+        validate_host(&next.host)?;
+        if next.port == 0 {
+            return Err("代理端口要在 1 到 65535 之间".into());
+        }
+        if next.kind != "http" && next.kind != "socks5" {
+            return Err("不支持这种代理类型（只支持 http 和 socks5）".into());
+        }
     }
     Ok(next)
 }
