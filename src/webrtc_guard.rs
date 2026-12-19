@@ -27,7 +27,9 @@ const TARGETS: &[Target] = &[
         browser: "Edge",
         key: r"SOFTWARE\Policies\Microsoft\Edge",
         value_name: "WebRtcLocalhostIpHandling",
-        value_data: "DisableNonProxiedUdp",
+        // Edge 注册表策略使用的是底层值名，必须和 Chrome 一样用 snake_case；
+        // 写成界面上的 DisableNonProxiedUdp 会被 Edge 当成无效值忽略。
+        value_data: "disable_non_proxied_udp",
     },
     Target {
         browser: "Brave",
@@ -49,6 +51,75 @@ struct BackupEntry {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 struct Backup {
     entries: Vec<BackupEntry>,
+    /// DNS Shield 创建的 Windows 防火墙规则名，关闭时按这个列表清理。
+    #[serde(default)]
+    firewall_rules: Vec<String>,
+}
+
+const RULE_PREFIX: &str = "DNS Shield WebRTC Guard";
+/// 常见 STUN / TURN 端口。UDP 整体封禁后，再封住这些 TCP 端口，避免浏览器改走 TCP STUN 仍把公网 IP 带出去。
+const STUN_TCP_PORTS: &str = "3478-3479,5349,19302-19305";
+
+/// 找到已安装的 Chromium 系浏览器主程序，返回（浏览器名，路径）。
+fn installed_browsers() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let pf86 =
+        std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let candidates = [
+        (
+            "Chrome",
+            format!(r"{pf}\Google\Chrome\Application\chrome.exe"),
+        ),
+        (
+            "Chrome",
+            format!(r"{pf86}\Google\Chrome\Application\chrome.exe"),
+        ),
+        (
+            "Chrome",
+            format!(r"{local}\Google\Chrome\Application\chrome.exe"),
+        ),
+        (
+            "Edge",
+            format!(r"{pf86}\Microsoft\Edge\Application\msedge.exe"),
+        ),
+        (
+            "Edge",
+            format!(r"{pf}\Microsoft\Edge\Application\msedge.exe"),
+        ),
+        (
+            "Brave",
+            format!(r"{pf}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ),
+        (
+            "Brave",
+            format!(r"{pf86}\BraveSoftware\Brave-Browser\Application\brave.exe"),
+        ),
+    ];
+    for (browser, path) in candidates {
+        if !out.iter().any(|(_, p)| p.eq_ignore_ascii_case(&path)) && Path::new(&path).exists() {
+            out.push((browser.to_string(), path));
+        }
+    }
+    out
+}
+
+fn firewall_rule_names() -> Vec<String> {
+    let mut names = Vec::new();
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for (browser, _) in installed_browsers() {
+        let n = counts.entry(browser.clone()).or_insert(0);
+        *n += 1;
+        let suffix = if *n == 1 {
+            browser.clone()
+        } else {
+            format!("{} {}", browser, *n)
+        };
+        names.push(format!("{} - {} - UDP", RULE_PREFIX, suffix));
+        names.push(format!("{} - {} - STUN TCP", RULE_PREFIX, suffix));
+    }
+    names
 }
 
 pub fn public_json(enabled: bool) -> Value {
@@ -172,6 +243,172 @@ fn delete_value(_key: &str, _value_name: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn run_netsh(args: &[&str]) -> Result<std::process::Output, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = std::process::Command::new("netsh.exe");
+    cmd.args(args);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.output()
+        .map_err(|e| format!("无法调用 Windows 防火墙工具：{}", e))
+}
+
+#[cfg(windows)]
+fn firewall_rule_exists(name: &str) -> bool {
+    run_netsh(&[
+        "advfirewall",
+        "firewall",
+        "show",
+        "rule",
+        &format!("name={}", name),
+    ])
+    .map(|o| o.status.success())
+    .unwrap_or(false)
+}
+
+#[cfg(windows)]
+fn delete_firewall_rule(name: &str) -> Result<(), String> {
+    let out = run_netsh(&[
+        "advfirewall",
+        "firewall",
+        "delete",
+        "rule",
+        &format!("name={}", name),
+    ])?;
+    if out.status.success() {
+        return Ok(());
+    }
+    if !firewall_rule_exists(name) {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if msg.is_empty() {
+        "删除 WebRTC 防泄露防火墙规则失败".into()
+    } else {
+        format!("删除 WebRTC 防泄露防火墙规则失败：{}", msg)
+    })
+}
+
+#[cfg(windows)]
+fn add_firewall_rule(
+    name: &str,
+    program: &str,
+    protocol: &str,
+    remote_port: Option<&str>,
+) -> Result<(), String> {
+    let name_arg = format!("name={}", name);
+    let program_arg = format!("program={}", program);
+    let protocol_arg = format!("protocol={}", protocol);
+    let mut args: Vec<&str> = vec![
+        "advfirewall",
+        "firewall",
+        "add",
+        "rule",
+        &name_arg,
+        "dir=out",
+        "action=block",
+        "enable=yes",
+        "profile=any",
+        &program_arg,
+        &protocol_arg,
+    ];
+    let port_arg;
+    if let Some(port) = remote_port {
+        port_arg = format!("remoteport={}", port);
+        args.push(&port_arg);
+    }
+    let out = run_netsh(&args)?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if msg.is_empty() {
+        "写入 WebRTC 防泄露防火墙规则失败，请用管理员身份运行 DNS Shield 再试".into()
+    } else {
+        format!("写入 WebRTC 防泄露防火墙规则失败：{}", msg)
+    })
+}
+
+#[cfg(not(windows))]
+fn firewall_rule_exists(_name: &str) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn delete_firewall_rule(_name: &str) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn add_firewall_rule(
+    _name: &str,
+    _program: &str,
+    _protocol: &str,
+    _remote_port: Option<&str>,
+) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn enable_firewall_rules() -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for (browser, program) in installed_browsers() {
+        let n = counts.entry(browser.clone()).or_insert(0);
+        *n += 1;
+        let suffix = if *n == 1 {
+            browser.clone()
+        } else {
+            format!("{} {}", browser, *n)
+        };
+        let udp_name = format!("{} - {} - UDP", RULE_PREFIX, suffix);
+        let tcp_name = format!("{} - {} - STUN TCP", RULE_PREFIX, suffix);
+        // 先清掉同名旧规则，确保浏览器升级或路径变化后规则仍然正确。
+        let _ = delete_firewall_rule(&udp_name);
+        let _ = delete_firewall_rule(&tcp_name);
+        if let Err(e) = add_firewall_rule(&udp_name, &program, "udp", None) {
+            let _ = delete_firewall_rule(&udp_name);
+            let _ = delete_firewall_rule(&tcp_name);
+            return Err(e);
+        }
+        names.push(udp_name);
+        if let Err(e) = add_firewall_rule(&tcp_name, &program, "tcp", Some(STUN_TCP_PORTS)) {
+            for n in &names {
+                let _ = delete_firewall_rule(n);
+            }
+            return Err(e);
+        }
+        names.push(tcp_name);
+    }
+    Ok(names)
+}
+
+#[cfg(not(windows))]
+fn enable_firewall_rules() -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
+fn disable_firewall_rules(recorded: &[String]) -> Result<(), String> {
+    let mut names = recorded.to_vec();
+    for name in firewall_rule_names() {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut errors = Vec::new();
+    for name in names {
+        if let Err(e) = delete_firewall_rule(&name) {
+            errors.push(e);
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
+}
+
 fn save_backup(data_dir: &Path, backup: &Backup) -> Result<(), String> {
     let _ = std::fs::create_dir_all(data_dir);
     let path = backup_path(data_dir);
@@ -204,6 +441,7 @@ fn build_backup() -> Backup {
                 }
             })
             .collect(),
+        firewall_rules: Vec::new(),
     }
 }
 
@@ -231,7 +469,7 @@ fn restore_entries(entries: &[BackupEntry]) -> Result<(), String> {
 }
 
 fn enable(data_dir: &Path) -> Result<(), String> {
-    let backup = match load_backup(data_dir) {
+    let mut backup = match load_backup(data_dir) {
         Some(b) => b,
         None => {
             let b = build_backup();
@@ -239,21 +477,45 @@ fn enable(data_dir: &Path) -> Result<(), String> {
             b
         }
     };
+    let rules = match enable_firewall_rules() {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = restore_entries(&backup.entries);
+            let _ = disable_firewall_rules(&backup.firewall_rules);
+            let _ = std::fs::remove_file(backup_path(data_dir));
+            return Err(e);
+        }
+    };
     for target in TARGETS {
         if let Err(e) = write_value(target.key, target.value_name, target.value_data) {
             let _ = restore_entries(&backup.entries);
+            let _ = disable_firewall_rules(&rules);
             let _ = std::fs::remove_file(backup_path(data_dir));
             return Err(format!("{}：{}", target.browser, e));
         }
     }
+    backup.firewall_rules = rules;
+    // 保存一份新规则名，关闭时即使浏览器路径变化也能清干净。
+    save_backup(data_dir, &backup)?;
     Ok(())
 }
 
 fn disable(data_dir: &Path) -> Result<(), String> {
     if let Some(backup) = load_backup(data_dir) {
-        restore_entries(&backup.entries)?;
-        let _ = std::fs::remove_file(backup_path(data_dir));
-        return Ok(());
+        let policy_result = restore_entries(&backup.entries);
+        let firewall_result = disable_firewall_rules(&backup.firewall_rules);
+        if policy_result.is_ok() && firewall_result.is_ok() {
+            let _ = std::fs::remove_file(backup_path(data_dir));
+            return Ok(());
+        }
+        let mut errs = Vec::new();
+        if let Err(e) = policy_result {
+            errs.push(e);
+        }
+        if let Err(e) = firewall_result {
+            errs.push(e);
+        }
+        return Err(errs.join("；"));
     }
     // 没有备份文件时，只删除当前值确实是 DNS Shield 写入的策略，避免误删别人设置的企业策略。
     let mut errors = Vec::new();
@@ -263,6 +525,9 @@ fn disable(data_dir: &Path) -> Result<(), String> {
                 errors.push(format!("{}：{}", target.browser, e));
             }
         }
+    }
+    if let Err(e) = disable_firewall_rules(&[]) {
+        errors.push(e);
     }
     if errors.is_empty() {
         Ok(())
@@ -312,7 +577,7 @@ mod tests {
         assert_eq!(chrome.value_data, "disable_non_proxied_udp");
         let edge = TARGETS.iter().find(|t| t.browser == "Edge").unwrap();
         assert_eq!(edge.value_name, "WebRtcLocalhostIpHandling");
-        assert_eq!(edge.value_data, "DisableNonProxiedUdp");
+        assert_eq!(edge.value_data, "disable_non_proxied_udp");
         let brave = TARGETS.iter().find(|t| t.browser == "Brave").unwrap();
         assert_eq!(brave.value_name, "WebRtcIPHandling");
     }

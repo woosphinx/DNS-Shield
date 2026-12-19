@@ -1013,6 +1013,13 @@ impl Core {
             })),
             startup_notice: Mutex::new(startup_notice),
         });
+        // 上次退出前开着 WebRTC 防泄露时，启动后重新写一遍策略：
+        // 既能修复旧版本写错的 Edge 策略值，也能防止策略被其他软件清理后界面却仍显示已开启。
+        if !simulated && core.inner.lock().store.state().webrtc_guard {
+            if let Err(e) = crate::webrtc_guard::set_enabled(true, &core.data_dir) {
+                core.log(&format!("重新写入 WebRTC 防泄露策略失败：{}", e));
+            }
+        }
         core.refresh_locked(true);
         crate::rules::init(&core.data_dir);
         core.try_restore_local_from_state();
