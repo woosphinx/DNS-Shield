@@ -1,0 +1,51 @@
+name: Sync README fix
+
+on:
+  push:
+    paths:
+      - '.release/trigger-readme-fix-130.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Download bundle
+        run: |
+          rm -f /tmp/readme-sync.zip
+          for i in 1 2 3 4 5; do
+            curl -4 -L --fail --connect-timeout 20 --max-time 240 --retry 3 -o /tmp/readme-sync.zip "https://aka.doubaocdn.com/s/Z9CuCK9l5V" && break
+            echo "download retry $i"
+            sleep 5
+          done
+          unzip -t /tmp/readme-sync.zip
+
+      - name: Update READMEs
+        run: |
+          rm -rf /tmp/bundle && mkdir -p /tmp/bundle
+          unzip -o /tmp/readme-sync.zip -d /tmp/bundle
+          cp -f /tmp/bundle/README*.md .
+          cp -f /tmp/bundle/README*.md /tmp/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README*.md
+          git reset -- .github .release || true
+          git diff --cached --stat
+          if git diff --cached --quiet; then
+            echo "no README changes"
+          else
+            git commit -m "docs: correct recovery button location in READMEs"
+            git push origin HEAD:main
+          fi
+
+      - name: Update source archive asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.3.0 /tmp/bundle/release-assets/dnsshield-source-v1.3.0.zip --clobber --repo woosphinx/DNS-Shield
