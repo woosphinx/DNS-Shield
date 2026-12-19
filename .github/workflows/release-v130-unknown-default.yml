@@ -1,0 +1,46 @@
+name: Release v1.3.0 Unknown Domain Default
+
+on:
+  push:
+    paths:
+      - '.release/trigger-v130-unknown-default.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download release assets
+        run: |
+          mkdir -p /tmp/release
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/DNSShield.exe 'https://aka.doubaocdn.com/s/RBf4U4bUWV'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/WebView2Loader.dll 'https://aka.doubaocdn.com/s/eIrn2Jzue6'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/DNSShield-v1.3.0-windows-x64.zip 'https://aka.doubaocdn.com/s/E4NVr0GHLE'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/dnsshield-source-v1.3.0.zip 'https://aka.doubaocdn.com/s/nYhvKQU7V8'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/RELEASE_NOTES_v1.3.0.md 'https://aka.doubaocdn.com/s/SlaLbWdTCr'
+          ls -l /tmp/release
+      - name: Update source files
+        run: |
+          unzip -o /tmp/release/dnsshield-source-v1.3.0.zip -d .
+          cp /tmp/release/RELEASE_NOTES_v1.3.0.md RELEASE_NOTES_v1.3.0.md
+      - name: Commit source update
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git reset -- .github .release
+          git commit -m 'fix: default unknown domains to foreign-first' || true
+          git push
+      - name: Recreate v1.3.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete v1.3.0 --yes --cleanup-tag || true
+          git push origin :refs/tags/v1.3.0 || true
+          gh release create v1.3.0 --title 'v1.3.0' --target main --notes-file RELEASE_NOTES_v1.3.0.md /tmp/release/DNSShield.exe /tmp/release/WebView2Loader.dll /tmp/release/DNSShield-v1.3.0-windows-x64.zip /tmp/release/dnsshield-source-v1.3.0.zip
+          gh release view v1.3.0 --json tagName,name,publishedAt,url,assets
