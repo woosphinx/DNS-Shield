@@ -1,0 +1,43 @@
+name: Update v1.3.0 Docs
+
+on:
+  push:
+    paths:
+      - '.release/trigger-v130-docs.txt'
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download docs and packages
+        run: |
+          mkdir -p /tmp/release
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o README.md 'https://aka.doubaocdn.com/s/QHuWI9TvIr'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o README.en.md 'https://aka.doubaocdn.com/s/m0dBFHWsxR'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o README.fr.md 'https://aka.doubaocdn.com/s/P25ZUVPXLp'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o README.es.md 'https://aka.doubaocdn.com/s/PfUIOJ9hP5'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o README.zh-TW.md 'https://aka.doubaocdn.com/s/ViA4J4ZWO6'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o RELEASE_NOTES_v1.3.0.md 'https://aka.doubaocdn.com/s/1uIIV8jRRx'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/dnsshield-source-v1.3.0.zip 'https://aka.doubaocdn.com/s/WRCC2dX1GT'
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/release/DNSShield-v1.3.0-windows-x64.zip 'https://aka.doubaocdn.com/s/NXniY468Gk'
+          ls -l README*.md RELEASE_NOTES_v1.3.0.md /tmp/release
+      - name: Commit docs update
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md README.en.md README.fr.md README.es.md README.zh-TW.md RELEASE_NOTES_v1.3.0.md
+          git commit -m 'docs: rewrite product introduction and v1.3.0 changelog'
+          git push
+      - name: Update release notes and packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.3.0 /tmp/release/dnsshield-source-v1.3.0.zip /tmp/release/DNSShield-v1.3.0-windows-x64.zip --clobber
+          gh release edit v1.3.0 --title 'v1.3.0' --notes-file RELEASE_NOTES_v1.3.0.md
+          gh release view v1.3.0 --json tagName,name,publishedAt,url,assets
