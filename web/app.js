@@ -1635,7 +1635,7 @@
       html += '<div class="empty-card">' +
         '<div class="radar"><span class="radar-sweep"></span><span class="radar-dot">' + icon('scan') + '</span></div>' +
         '<h3 class="empty-title">' + (busy ? T('正在检查 DNS 有没有泄露…') : T('还没有做过泄露检测')) + '</h3>' +
-        T('<p class="empty-sub">检测分成三块：本机配置（网卡 DNS、Windows 原生 DoH、AllowFallbackToUdp、本地监听）、外部 DNS 链路（随机子域名经权威 DNS 观察递归解析器）、DNS 出口（上游、递归解析器 IP、地区与代理出口是否一致）。无法验证的项目会标为“未知”，不会默认判定安全。</p>') +
+        T('<p class="empty-sub">检测分成两块：本机配置（网卡 DNS、Windows 原生 DoH、AllowFallbackToUdp、本地监听）和 DNS 出口（上游、递归解析器 IP、地区与代理出口是否一致）。未启用 IPv6 时不检查 IPv6；无法验证的项目会标为“未知”，不会默认判定安全。</p>') +
         '<button class="btn btn-primary" type="button" data-action="leakcheck"' + (ui.busy ? ' disabled' : '') + '>' + icon(busy ? 'refresh' : 'scan', busy ? 'spin' : '') + (busy ? T('检测中…') : T('开始检测')) + '</button>' +
         '</div>';
       el.innerHTML = html;
@@ -1677,7 +1677,7 @@
       '</div>' +
     '</div>';
 
-    html += T('<div class="section-head"><div><h3>检查结果</h3><p>三个维度分开看：A 本机配置、B 外部 DNS 链路、C DNS 出口。失败是明确风险，警告是配置异常或地区不一致，未知是无法完成验证；未知不代表安全</p></div></div>');
+    html += T('<div class="section-head"><div><h3>检查结果</h3><p>本机配置检测和 DNS 出口检测分开看；未启用 IPv6 时不涉及 IPv6 检查。失败是明确风险，警告是配置异常或地区不一致，未知是无法完成验证；未知不代表安全</p></div></div>');
     const dims = rep.dimensions || [];
     if (dims.length) {
       html += dims.map(leakDimensionCard).join('');
@@ -1685,7 +1685,7 @@
       html += '<div class="leak-list">' + (rep.checks || []).map(leakCheckCard).join('') + '</div>';
     }
 
-    html += '<div class="footnote">' + icon('info') + T('<span>这里检查的是系统层面的设置和 DNS 查询链路。浏览器自己的“安全 DNS”、VPN / 代理，或者软件自带的加密 DNS 看不到。C 项用 <code>whoami.akamai.net</code> 观察的是递归解析器来源 IP，不是浏览器访问网站时的公网出口 IP。B 项需要自有权威 DNS 测试服务；未配置时会明确标为“未知”，不会默认判定安全。</span></div>');
+    html += '<div class="footnote">' + icon('info') + T('<span>这里检查的是系统层面的设置和 DNS 查询链路。浏览器自己的“安全 DNS”、VPN / 代理，或者软件自带的加密 DNS 看不到。DNS 出口检测用 <code>whoami.akamai.net</code> 观察的是递归解析器来源 IP，不是浏览器访问网站时的公网出口 IP；未启用 IPv6 时不检查 IPv6。</span></div>');
 
     el.innerHTML = html;
   }
@@ -2652,8 +2652,8 @@
     if (!auto) {
       workToken = showWork(
         '正在检查 DNS 有没有泄露',
-        ['读取活动网卡与系统加密 DNS 配置', '检查本地 DNS 服务与 IPv6 状态', '对比系统解析与加密 DNS 出口', '生成检测结论'],
-        '会检查本机配置、DNS 链路和 DNS 出口三个维度，无法确认时会明确显示未知。',
+        ['读取活动网卡与系统加密 DNS 配置', '检查本地 DNS 服务与活动网卡状态', '对比系统解析与加密 DNS 出口', '生成检测结论'],
+        '会检查本机配置和 DNS 出口，未启用 IPv6 时不涉及 IPv6 检查，无法确认时会明确显示未知。',
         { icon: 'scan', stepEvery: 1000 }
       );
     }

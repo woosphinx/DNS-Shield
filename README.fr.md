@@ -64,20 +64,21 @@ Basculez entre 简体中文, 繁體中文（香港）, English, Français et Esp
 - Scanner de proxy local intégré pour remplir les ports courants de Clash, v2rayN, etc.
 - Si l'amont, le proxy ou le chemin TUN échoue, l'application renvoie `SERVFAIL` au lieu de passer silencieusement en clair. En cas d'échec de l'amont principal, une seule tentative d'urgence chiffrée avec Alibaba DoH est faite ; si elle échoue aussi, `SERVFAIL` est renvoyé.
 
-### Test de fuite : trois dimensions séparées
+### Test de fuite : configuration locale et sortie DNS
 
-Le test est divisé en **A. Configuration locale**, **B. Chemin DNS** et **C. Sortie DNS**, chacun avec quatre états : **Sûr / Avertissement / Échec / Inconnu**. Ce qui ne peut pas être vérifié est marqué Inconnu, jamais considéré comme sûr par défaut.
+Le test est divisé en **Configuration locale** et **Sortie DNS**, chacune avec quatre états : **Sûr / Avertissement / Échec / Inconnu**. Ce qui ne peut pas être vérifié est marqué Inconnu, jamais considéré comme sûr par défaut. Lorsqu'IPv6 n'est pas activé, IPv6 n'est pas vérifié et ne génère aucun élément « Inconnu ».
 
-- **A. Configuration locale** : DNS IPv4 / IPv6 de toutes les cartes actives, configuration DoH native de Windows, `AllowFallbackToUdp`, état d'écoute du DNS local, cartes non gérées et réglages DNS non protégés.
-- **B. Chemin DNS** : conçu pour interroger un sous-domaine aléatoire via le résolveur Windows et enregistrer l'IP source du résolveur récursif sur un serveur DNS faisant autorité dédié. **Le projet n'a pas encore de service DNS faisant autorité opérationnel, donc le test réel de chemin externe est marqué Inconnu / non terminé** ; les contrôles locaux ne remplacent pas un test externe complet.
-- **C. Sortie DNS** : affiche le fournisseur amont, l'IP réelle du résolveur récursif, son réseau/région, la conformité aux attentes et l'écart éventuel entre la région de sortie DNS et celle du proxy. L'adresse observée est **l'IP source du résolveur récursif**, pas l'IP publique utilisée par le navigateur pour visiter un site ; les deux ne sont jamais confondues.
+- **Configuration locale** : DNS IPv4 de toutes les cartes actives (et DNS IPv6 lorsque le système a IPv6 activé), configuration DoH native de Windows, `AllowFallbackToUdp`, état d'écoute du DNS local, cartes non gérées et réglages DNS non protégés.
+- **Sortie DNS** : affiche le fournisseur amont, l'IP réelle du résolveur récursif, son réseau/région, la conformité aux attentes et l'écart éventuel entre la région de sortie DNS et celle du proxy. L'adresse observée est **l'IP source du résolveur récursif**, pas l'IP publique utilisée par le navigateur pour visiter un site ; les deux ne sont jamais confondues.
+
+> Le test de chemin DNS via un serveur faisant autorité dédié obligerait l'utilisateur ordinaire à déployer son propre domaine et service de test ; il n'est donc pas intégré et n'affiche plus « Inconnu » lorsqu'il est indisponible.
 
 ### Protection IPv6
 
 - Le DNS IPv6 système n'est pointé vers `::1` qu'après le démarrage réussi des écoutes UDP et TCP sur `[::1]:53` ; en cas d'échec, l'erreur est signalée et aucune DNS `::1` invalide n'est écrite.
-- Teste séparément IPv6 UDP 53 et TCP 53 et vérifie si des cartes actives ont un DNS IPv6 non protégé.
-- Vérifie si la route IPv6 par défaut peut contourner le proxy transparent.
-- Si IPv6 n'est pas activé, l'application affiche « non applicable » selon l'état réel : elle n'impose pas IPv6 et ne considère pas « IPv6 indisponible » comme « DNS IPv6 sûre ».
+- Lorsqu'IPv6 est activé, teste séparément IPv6 UDP 53 et TCP 53 et vérifie si des cartes actives ont un DNS IPv6 non protégé.
+- Lorsqu'IPv6 est activé, vérifie si la route IPv6 par défaut peut contourner le proxy transparent.
+- Si IPv6 n'est pas activé sur le système, IPv6 n'entre pas en compte dans le test et ne produit ni avertissement ni « Inconnu » ; l'application n'impose pas IPv6.
 
 ### Surveillance des changements réseau
 
@@ -145,14 +146,14 @@ Le DNS sécurisé du navigateur ne couvre que ce navigateur. DNS Shield configur
 **Que signifient Sûr / Avertissement / Échec / Inconnu dans le test de fuite ?**
 Sûr : le contrôle est réussi ; Avertissement : anomalie de configuration ou écart de région ; Échec : un chemin en clair ou un contournement explicite a été trouvé ; Inconnu : la vérification n'a pas pu être faite. Inconnu ne veut pas dire sûr — suivez l'explication affichée.
 
-**Pourquoi l'élément B est-il Inconnu ?**
-Le test réel exige un serveur DNS faisant autorité qui enregistre l'IP source du résolveur récursif. Ce service n'est pas encore déployé dans le projet ; seule la logique client et l'interface existent. Le résultat est explicitement Inconnu et les contrôles locaux ne servent pas de substitut.
+**Et si IPv6 n'est pas activé ? Pourquoi n'y a-t-il aucun élément IPv6 ?**
+Si IPv6 n'est pas activé, IPv6 n'est pas concerné : le test ne génère aucun élément IPv6 et n'affiche ni « Inconnu » ni avertissement. Le DNS IPv6, les écoutes UDP/TCP 53 et les routes IPv6 par défaut ne sont vérifiés que lorsque IPv6 est réellement activé.
 
 **L'IP du résolveur récursif est-elle mon IP publique ?**
 Non. C'est l'IP source utilisée par un résolveur récursif pour interroger un domaine d'écho. Elle indique seulement quel résolveur a traité la requête ; l'IP publique de sortie du navigateur est autre chose.
 
 **Affiche-t-il un décalage entre la région de sortie DNS et celle du proxy ?**
-Oui. L'élément C affiche la région du résolveur à côté de la région de sortie actuelle du proxy. Quand l'identification est fiable, il indique si elles concordent ; sinon il affiche Inconnu sans conclure à tort.
+Oui. Le test de sortie DNS affiche la région du résolveur à côté de la région de sortie actuelle du proxy. Quand l'identification est fiable, il indique si elles concordent ; sinon il affiche Inconnu sans conclure à tort.
 
 **Peut-on utiliser Cloudflare ou Google depuis la Chine continentale ?**
 Généralement pas en direct. Configurez un proxy local HTTP / SOCKS5 ou un proxy transparent / TUN dans **Proxy et diagnostic**, puis activez la redirection DNS locale vers un amont étranger. Les cinq fournisseurs nationaux fonctionnent directement en DNS chiffré système.
@@ -193,8 +194,8 @@ Pour l'architecture, les options en ligne de commande et le développement, voir
 
 Nouveautés :
 
-- **Test de fuite DNS en trois volets** : vérifie séparément la configuration DNS locale (DNS IPv4/IPv6 des cartes actives, DoH natif Windows, AllowFallbackToUdp, état du serveur DNS local, cartes non gérées, DNS non protégés), le chemin DNS réel via un serveur DNS faisant autorité externe qui observe l'IP source du résolveur récursif, et la sortie DNS (fournisseur amont, IP et réseau/région du résolveur récursif, conformité aux attentes, cohérence entre sortie DNS et sortie du proxy). Ce qui ne peut pas être vérifié s'affiche comme « Inconnu », jamais comme sûr par défaut.
-- **Protection IPv6 DNS** : en mode redirection locale, le DNS IPv6 système n'est réglé sur ::1 qu'après confirmation que les écoutes IPv6 UDP 53 et TCP 53 sont actives ; tout échec est signalé explicitement et aucune DNS invalide n'est écrite. Vérifie aussi les DNS IPv6 non protégés et les routes par défaut IPv6 pouvant contourner le proxy.
+- **Test de fuite DNS** : deux parties, configuration locale et sortie DNS. La configuration locale couvre le DNS IPv4 des cartes actives (et IPv6 lorsque IPv6 est activé), DoH natif Windows, AllowFallbackToUdp, l'état du serveur DNS local, les cartes non gérées et les DNS non protégés ; la sortie DNS montre le fournisseur amont, l'IP et réseau/région du résolveur récursif, la conformité aux attentes et la cohérence avec la sortie du proxy. Ce qui ne peut pas être vérifié s'affiche comme « Inconnu », jamais comme sûr par défaut ; IPv6 n'est pas vérifié lorsqu'il est désactivé, et aucun test de chemin DNS faisant autorité n'est intégré à la charge de l'utilisateur.
+- **Protection IPv6 DNS** : en mode redirection locale, le DNS IPv6 système n'est réglé sur ::1 qu'après confirmation que les écoutes IPv6 UDP 53 et TCP 53 sont actives ; tout échec est signalé explicitement et aucune DNS invalide n'est écrite. Lorsqu'IPv6 est activé, vérifie les DNS IPv6 non protégés et les routes par défaut IPv6 pouvant contourner le proxy ; IPv6 désactivé n'est pas traité comme un risque.
 - **Surveillance dynamique des cartes réseau** : nouvelle analyse après l'arrivée d'une carte, un changement de DNS, un passage Wi-Fi/Ethernet, une connexion/déconnexion VPN, l'ajout d'une carte virtuelle, la reprise après veille ou le redémarrage du service. Les cartes physiques et virtuelles sont distinguées pour ne pas modifier aveuglément Clash, VPN, Hyper-V ou WSL.
 - **Fail Closed et récupération d'urgence** : aucun retour silencieux au DNS en clair si le DoH amont échoue, si le proxy HTTP/SOCKS5 tombe, si Clash TUN est désactivé, si le réseau est coupé, si l'écoute IPv6 échoue ou si le service DNS local s'arrête anormalement. La redirection locale renvoie SERVFAIL ; le DoH système garde AllowFallbackToUdp=false et vérifie l'état réel ; le DNS d'origine est restauré à la sortie, au crash, à la mise à jour et à la désinstallation ; « Revenir au DNS automatique » priorise et annule les autres opérations pour rétablir la connexion.
 - **Progression des opérations** : les actions longues (activation, désactivation, test de vitesse, test de fuite) affichent une fenêtre avec étapes, animation, temps d'attente et bouton d'urgence « Revenir au DNS automatique ».

@@ -64,20 +64,21 @@ Switch between 简体中文, 繁體中文（香港）, English, Français, and E
 - Built-in local proxy scanner fills in common Clash, v2rayN, and similar ports.
 - If the upstream, proxy, or TUN path fails, it returns `SERVFAIL` instead of silently using plaintext. On primary upstream failure it makes one encrypted emergency attempt with Alibaba DoH; if that also fails, it still returns `SERVFAIL`.
 
-### Leak check: three separate dimensions
+### Leak check: local configuration and DNS egress
 
-Leak Check is split into **A. Local configuration**, **B. DNS path**, and **C. DNS egress**, each with one of four states: **Safe / Warning / Failed / Unknown**. Checks that cannot be completed are marked Unknown, never assumed safe.
+Leak Check is split into **Local configuration** and **DNS egress**, each with one of four states: **Safe / Warning / Failed / Unknown**. Checks that cannot be completed are marked Unknown, never assumed safe. When IPv6 is not enabled, IPv6 is not checked and never creates an “Unknown” item.
 
-- **A. Local configuration**: scans IPv4 / IPv6 DNS on all active adapters, Windows native DoH configuration, `AllowFallbackToUdp`, local DNS listener state, unmanaged adapters, and unprotected DNS settings.
-- **B. DNS path**: designed to query a random subdomain through the Windows resolver and record the recursive resolver's source IP on a dedicated authoritative DNS server. **The project does not have a working authoritative DNS test service yet, so real external path checks are marked Unknown / not yet complete**; local configuration checks are not presented as a full external leak test.
-- **C. DNS egress**: shows the DNS upstream provider, actual recursive resolver IP, resolver network/region, whether it matches expectations, and whether the DNS egress region differs from the proxy egress region. The address observed is the **recursive resolver's source IP**, not the public IP your browser uses to reach websites; the two are never conflated.
+- **Local configuration**: scans IPv4 DNS on all active adapters (and IPv6 DNS when the system has IPv6 enabled), Windows native DoH configuration, `AllowFallbackToUdp`, local DNS listener state, unmanaged adapters, and unprotected DNS settings.
+- **DNS egress**: shows the DNS upstream provider, actual recursive resolver IP, resolver network/region, whether it matches expectations, and whether the DNS egress region differs from the proxy egress region. The address observed is the **recursive resolver's source IP**, not the public IP your browser uses to reach websites; the two are never conflated.
+
+> Dedicated authoritative DNS path testing would require ordinary users to run their own test domain and service, so it is not a built-in check and no longer shows “Unknown” when unavailable.
 
 ### IPv6 protection
 
 - System IPv6 DNS is pointed to `::1` only after the local `[::1]:53` UDP and TCP listeners both start successfully; if either fails, the failure is reported and no invalid `::1` DNS is configured.
-- Tests IPv6 UDP 53 and TCP 53 separately and checks whether active adapters have unprotected IPv6 DNS.
-- Checks whether the IPv6 default route could bypass the transparent proxy.
-- If IPv6 is not enabled on the system, it reports “not applicable” based on the actual state — it does not force IPv6 on, nor treat “IPv6 unavailable” as “IPv6 DNS is safe”.
+- When IPv6 is enabled, tests IPv6 UDP 53 and TCP 53 separately and checks whether active adapters have unprotected IPv6 DNS.
+- When IPv6 is enabled, checks whether the IPv6 default route could bypass the transparent proxy.
+- If IPv6 is not enabled on the system, IPv6 is not involved in the check and no warning or “Unknown” is generated; it does not force IPv6 on.
 
 ### Network change monitoring
 
@@ -145,14 +146,14 @@ Browser Secure DNS only covers that browser. DNS Shield configures Windows syste
 **What do Safe / Warning / Failed / Unknown mean in Leak check?**
 Safe means the check passed; Warning means a configuration issue or region mismatch; Failed means an explicit plaintext or bypass path was found; Unknown means verification could not be completed. Unknown is not safe — follow the explanation on the page.
 
-**Why does item B show Unknown?**
-Real path testing requires a dedicated authoritative DNS server that records the recursive resolver's source IP. That test service is not deployed in this project yet, so only the client logic and interface exist. The result is explicitly marked Unknown; local configuration checks are not used as a substitute.
+**What if IPv6 is not enabled? Why is there no IPv6 item?**
+If IPv6 is not enabled, IPv6 is not involved: the check does not generate IPv6 items and does not show “Unknown” or a warning. IPv6 DNS, UDP/TCP 53 listeners and IPv6 default routes are checked only when IPv6 is actually enabled.
 
 **Is the recursive resolver IP my public IP?**
 No. It is the source IP a recursive DNS resolver uses when querying an echo domain. It only shows which resolver handled your lookup; your browser's public egress IP is a separate thing.
 
 **Will it show a mismatch between DNS egress and proxy egress regions?**
-Yes. Item C shows the resolver's network/region alongside the current proxy egress region. When regions can be reliably identified it reports whether they match; when not, it shows Unknown instead of guessing.
+Yes. The DNS egress check shows the resolver's network/region alongside the current proxy egress region. When regions can be reliably identified it reports whether they match; when not, it shows Unknown instead of guessing.
 
 **Can I use Cloudflare or Google in mainland China?**
 Usually not directly. Configure a local HTTP / SOCKS5 proxy or transparent proxy / TUN in **Proxy & diagnostics**, then enable local DNS forwarding with an overseas upstream. The five domestic providers work directly with system-level encrypted DNS.
@@ -193,8 +194,8 @@ For project layout, CLI flags, and development notes, see [docs/DEVELOPMENT.md](
 
 New features:
 
-- **Three-part DNS leak check**: separately checks local DNS configuration (active adapter IPv4/IPv6 DNS, Windows native DoH, AllowFallbackToUdp, local DNS listener status, unmanaged adapters, unprotected DNS), the actual DNS path via an external authoritative DNS server observing the recursive resolver source IP, and DNS egress (upstream provider, recursive resolver IP and network/region, whether it matches expectations, and whether DNS egress differs from proxy egress). Unverifiable checks show “Unknown” instead of defaulting to safe.
-- **IPv6 DNS protection**: in local forwarding mode, system IPv6 DNS is set to ::1 only after both IPv6 UDP 53 and TCP 53 listeners are confirmed running; listener failures are reported explicitly and no broken DNS is written. Also checks unprotected IPv6 DNS and IPv6 default routes that may bypass the proxy.
+- **DNS leak check**: split into local configuration and DNS egress. Local configuration covers active adapter IPv4 DNS (plus IPv6 DNS when IPv6 is enabled), Windows native DoH, AllowFallbackToUdp, local DNS listener status, unmanaged adapters and unprotected DNS; DNS egress shows the upstream provider, recursive resolver IP and network/region, whether it matches expectations, and whether DNS egress matches proxy egress. Unverifiable checks show “Unknown” instead of defaulting to safe; IPv6 is not checked when IPv6 is disabled, and there is no built-in authoritative DNS path test that requires users to run their own service.
+- **IPv6 DNS protection**: in local forwarding mode, system IPv6 DNS is set to ::1 only after both IPv6 UDP 53 and TCP 53 listeners are confirmed running; listener failures are reported explicitly and no broken DNS is written. When IPv6 is enabled, checks unprotected IPv6 DNS and IPv6 default routes that may bypass the proxy; disabled IPv6 is not treated as a risk.
 - **Dynamic network adapter monitoring**: automatically rescans and rechecks when a new adapter appears, adapter DNS changes, Wi-Fi/Ethernet switches, VPN connects or disconnects, a virtual adapter is added, the system resumes from sleep, or the DNS Shield service restarts. Physical and virtual adapters are distinguished so Clash, VPN, Hyper-V and WSL networks are not modified blindly.
 - **Fail Closed and emergency recovery**: never silently falls back to plaintext DNS when the DoH upstream fails, an HTTP/SOCKS5 proxy breaks, Clash TUN is off, the network drops, IPv6 listening fails, or the local DNS service exits unexpectedly. Local forwarding returns SERVFAIL; system-level DoH keeps AllowFallbackToUdp=false and verifies it; original DNS is restored on normal exit, crash, upgrade and uninstall; “Back to automatic DNS” preempts and cancels other operations to restore connectivity first.
 - **Progress feedback**: long-running actions such as enabling, disabling, speed tests and leak checks show a progress dialog with steps, animation, elapsed time and an emergency “Back to automatic DNS” button.

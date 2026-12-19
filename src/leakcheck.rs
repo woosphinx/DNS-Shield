@@ -1,14 +1,13 @@
-//! DNS 泄露检测：拆成三个彼此独立的维度。
+//! DNS 泄露检测：拆成两个彼此独立的维度。
 //!
-//! A. 本机配置检测：活动网卡 IPv4 / IPv6 DNS、Windows 原生 DoH、AllowFallbackToUdp、
-//!    DNS Shield 本地 DNS 服务监听状态、未受管理的网卡、未受保护的 DNS 配置。
-//! B. DNS 链路检测：随机子域名 -> Windows 系统解析器 -> 自有权威 DNS 记录递归解析器来源 IP。
-//!    项目当前没有内置自有权威 DNS 测试服务；没有配置时明确标记“未知 / 尚未完成”，
-//!    不把 A 的本地配置检查冒充为完整外部泄露检测。
-//! C. DNS 出口检测：DNS 上游服务商、实际递归解析器 IP、解析器网络/地区、是否符合预期、
+//! A. 本机配置检测：活动网卡 IPv4 DNS（系统启用 IPv6 时同时检查 IPv6 DNS）、
+//!    Windows 原生 DoH、AllowFallbackToUdp、DNS Shield 本地 DNS 服务监听状态、
+//!    未受管理的网卡、未受保护的 DNS 配置。未启用 IPv6 时不涉及 IPv6 检查。
+//! B. DNS 出口检测：DNS 上游服务商、实际递归解析器 IP、解析器网络/地区、是否符合预期、
 //!    DNS 出口地区是否与代理/当前出口地区不一致。
 //!
-//! 重要区分：权威 DNS / 回显服务观察到的是“递归解析器来源 IP”，不是浏览器访问网站时的公网出口 IP。
+//! 重要区分：回显服务观察到的是“递归解析器来源 IP”，不是浏览器访问网站时的公网出口 IP。
+//! 普通用户无法搭建自有权威 DNS 测试服务，因此不再要求配置或展示该检测项。
 #![allow(dead_code)]
 
 use crate::probe;
@@ -165,6 +164,42 @@ fn runtime_bool(runtime: &Value, key: &str) -> bool {
     runtime.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
+/// 当前系统是否真的启用了 IPv6。
+/// 没有启用 IPv6 时，泄露检测不生成任何 IPv6 检查项，避免给普通用户制造焦虑；
+/// 也不要求用户为了通过检测而强制启用 IPv6。
+fn runtime_uses_ipv6(runtime: &Value) -> bool {
+    if runtime_bool(runtime, "v6_expected") || runtime_bool(runtime, "v6_available") {
+        return true;
+    }
+    let has_v6_dns = runtime
+        .get("active_dns_v6")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .any(|x| x.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
+        })
+        .unwrap_or(false);
+    if has_v6_dns {
+        return true;
+    }
+    runtime
+        .get("adapters")
+        .and_then(|v| v.as_array())
+        .map(|adapters| {
+            adapters.iter().any(|a| {
+                a.get("has_v6").and_then(|v| v.as_bool()).unwrap_or(false)
+                    || a.get("has_v6_ip")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    || a.get("has_v6_route")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false)
+                    || !str_list(a.get("ipv6")).is_empty()
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn adapter_manageable(a: &Value) -> bool {
     a.get("manageable")
         .and_then(|v| v.as_bool())
@@ -215,28 +250,20 @@ pub fn run(ctx: &LeakContext) -> Value {
     let local_checks = build_local_checks(ctx, is_local);
     let local_dim = dimension(
         "local",
-        "A. 本机配置检测",
-        "检查活动网卡 IPv4 / IPv6 DNS、Windows 原生 DoH、AllowFallbackToUdp、本地 DNS 服务监听、未受管理的网卡和未受保护的 DNS 配置。",
+        "本机配置检测",
+        "检查活动网卡 IPv4 DNS（系统启用 IPv6 时同时检查 IPv6 DNS）、Windows 原生 DoH、AllowFallbackToUdp、本地 DNS 服务监听、未受管理的网卡和未受保护的 DNS 配置。未启用 IPv6 时不涉及 IPv6 检查。",
         local_checks,
-    );
-
-    let (link_checks, external_link_test) = build_link_checks(ctx, is_local);
-    let link_dim = dimension(
-        "link",
-        "B. DNS 链路检测",
-        "通过独立的随机子域名走 Windows 系统解析器，再由自有权威 DNS 服务器记录递归解析器来源 IP，分别核对 IPv4 / IPv6 与当前 DNS 工作模式。",
-        link_checks,
     );
 
     let (egress_checks, dns_egress) = build_egress_checks(ctx, is_local);
     let egress_dim = dimension(
         "egress",
-        "C. DNS 出口检测",
+        "DNS 出口检测",
         "分别展示 DNS 上游服务商、实际递归解析器 IP、解析器网络/地区、是否符合预期，以及 DNS 出口与代理/当前出口地区是否一致。递归解析器 IP 不是浏览器访问网站时的公网出口 IP。",
         egress_checks,
     );
 
-    let all_checks: Vec<Value> = [&local_dim, &link_dim, &egress_dim]
+    let all_checks: Vec<Value> = [&local_dim, &egress_dim]
         .iter()
         .flat_map(|d| {
             d.get("checks")
@@ -246,7 +273,7 @@ pub fn run(ctx: &LeakContext) -> Value {
         })
         .collect();
     let (safe, warn, fail, unknown) = count_statuses(&all_checks);
-    let dimensions = vec![local_dim.clone(), link_dim.clone(), egress_dim.clone()];
+    let dimensions = vec![local_dim.clone(), egress_dim.clone()];
 
     let active_for_probes: Option<&'static Provider> = if is_local {
         ctx.upstream_local.or(ctx.active)
@@ -294,11 +321,11 @@ pub fn run(ctx: &LeakContext) -> Value {
         let name = active_for_probes.map(|p| p.name.to_string());
         let summary = match name {
             Some(n) if !is_local => format!(
-                "现在查询由 {} 加密转发，本机配置、外部 DNS 链路和 DNS 出口都检查过了，没有发现 DNS 走明文或者被绕开的情况。",
+                "现在查询由 {} 加密转发，本机配置和 DNS 出口都检查过了，没有发现 DNS 走明文或者被绕开的情况。",
                 n
             ),
             Some(n) if is_local => format!(
-                "现在查询由本地 DNS 转发交给 {} 加密转发，本机配置、外部 DNS 链路和 DNS 出口都检查过了，没有发现 DNS 走明文或者被绕开的情况。",
+                "现在查询由本地 DNS 转发交给 {} 加密转发，本机配置和 DNS 出口都检查过了，没有发现 DNS 走明文或者被绕开的情况。",
                 n
             ),
             _ => "没有发现 DNS 请求走明文或者被绕开。".into(),
@@ -324,9 +351,7 @@ pub fn run(ctx: &LeakContext) -> Value {
         "checks": all_checks,
         "dimensions": dimensions,
         "local_config": local_dim,
-        "dns_link": link_dim,
         "dns_egress": dns_egress,
-        "external_link_test": external_link_test,
         "provider_id": active_for_probes.map(|p| p.id.to_string()),
         "provider_name": active_for_probes.map(|p| p.name.to_string()),
         "simulated": ctx.simulated,
@@ -389,8 +414,11 @@ fn build_local_checks(ctx: &LeakContext, is_local: bool) -> Vec<Value> {
         ctx.upstream_local,
         is_local,
     ));
+    let v6_enabled = runtime_uses_ipv6(runtime);
     checks.push(check_adapters_family(runtime, ctx.active, is_local, false));
-    checks.push(check_adapters_family(runtime, ctx.active, is_local, true));
+    if v6_enabled {
+        checks.push(check_adapters_family(runtime, ctx.active, is_local, true));
+    }
     checks.push(check_doh_config(ctx.live, ctx.active, runtime, is_local));
     checks.push(check_allow_fallback(ctx.live, runtime, is_local));
     checks.push(check_local_listener(
@@ -401,7 +429,9 @@ fn build_local_checks(ctx: &LeakContext, is_local: bool) -> Vec<Value> {
     ));
     checks.push(check_strict_mode(runtime, is_local));
     checks.push(check_smhnr(runtime));
-    checks.push(check_ipv6_bypass(runtime, ctx, is_local));
+    if v6_enabled {
+        checks.push(check_ipv6_bypass(runtime, ctx, is_local));
+    }
     checks.push(check_unmanaged_adapters(
         runtime,
         ctx.active,
@@ -645,20 +675,21 @@ fn check_adapters_family(
             );
         }
         if v6 {
-            // 没有检测到 IPv6 地址/DNS/默认路由时，IPv6 绕过不适用；
-            // 不能写成“IPv6 DNS 安全”，也不强制用户启用 IPv6。
+            // 没有检测到 IPv6 地址/DNS/默认路由时，不涉及 IPv6 检查；
+            // 不强制用户启用 IPv6，也不把“未启用 IPv6”当成风险。
             return check(
                 check_id,
                 &title,
-                STATUS_UNKNOWN,
-                "活动网卡没有启用 IPv6（未检测到 IPv6 地址、IPv6 默认路由或 IPv6 DNS），IPv6 DNS 检测不适用；这不等于已验证 IPv6 DNS 安全，也没有强制启用 IPv6。",
+                STATUS_SAFE,
+                "当前活动网卡没有启用 IPv6，不涉及 IPv6 DNS 检查。",
                 "",
-                vec![item("IPv6 未在当前活动网卡上启用：不适用", "info")],
+                vec![item("IPv6 未启用：不涉及该检查", "info")],
                 Some(json!({
                     "family": family,
                     "checked": 0,
                     "applicable": false,
-                    "note": "活动网卡未使用 IPv6；未将不可用误判为安全",
+                    "ipv6_enabled": false,
+                    "note": "系统未启用 IPv6，不涉及 IPv6 DNS 检查",
                 })),
             );
         }
@@ -1114,18 +1145,11 @@ fn check_local_listener(
 
     let timeout = Duration::from_millis(2000);
     let v4_addr: SocketAddr = "127.0.0.1:53".parse().unwrap();
-    let v6_addr: SocketAddr = "[::1]:53".parse().unwrap();
     let v4_udp = probe_local_dns(v4_addr, false, timeout);
     let v4_tcp = probe_local_dns(v4_addr, true, timeout);
-    let v6_udp = probe_local_dns(v6_addr, false, timeout);
-    let v6_tcp = probe_local_dns(v6_addr, true, timeout);
     let v4_ok = v4_udp.is_ok() && v4_tcp.is_ok();
-    let v6_live = v6_udp.is_ok() && v6_tcp.is_ok();
-    let v6_reported = runtime_bool(runtime, "v6_listen_ready");
-    let v6_expected = runtime_bool(runtime, "v6_expected");
-    let v6_err = runtime_str(runtime, "v6_listen_error").trim().to_string();
-
-    let items = vec![
+    let v6_enabled = runtime_uses_ipv6(runtime);
+    let v4_items = vec![
         item(
             format!("127.0.0.1:53 UDP 53：{}", probe_result_text(&v4_udp)),
             if v4_udp.is_ok() { "ok" } else { "bad" },
@@ -1134,24 +1158,63 @@ fn check_local_listener(
             format!("127.0.0.1:53 TCP 53：{}", probe_result_text(&v4_tcp)),
             if v4_tcp.is_ok() { "ok" } else { "bad" },
         ),
-        item(
-            format!("[::1]:53 UDP 53：{}", probe_result_text(&v6_udp)),
-            if v6_udp.is_ok() { "ok" } else { "bad" },
-        ),
-        item(
-            format!("[::1]:53 TCP 53：{}", probe_result_text(&v6_tcp)),
-            if v6_tcp.is_ok() { "ok" } else { "bad" },
-        ),
-        item(
-            format!(
-                "IPv6 监听启动报告：UDP={}，TCP={}，就绪={}",
-                runtime_bool(runtime, "v6_listen_udp"),
-                runtime_bool(runtime, "v6_listen_tcp"),
-                v6_reported
-            ),
-            if v6_reported { "ok" } else { "bad" },
-        ),
     ];
+    if !v6_enabled {
+        let detail = json!({
+            "local_mode": true,
+            "ipv6_enabled": false,
+            "listen_v4_udp": v4_udp.is_ok(),
+            "listen_v4_tcp": v4_tcp.is_ok(),
+            "listen_v4": v4_ok,
+        });
+        if !v4_ok {
+            return check(
+                "local_listener",
+                title,
+                STATUS_FAIL,
+                "本地 DNS 转发服务显示在运行，但 127.0.0.1:53 的 UDP 53 或 TCP 53 实际测试没有通过，系统查询可能发不出去。",
+                "在「代理与诊断」关闭后重新开启本地 DNS 转发。",
+                v4_items,
+                Some(detail),
+            );
+        }
+        return check(
+            "local_listener",
+            title,
+            STATUS_SAFE,
+            "DNS Shield 本地 DNS 服务正在运行，127.0.0.1:53 的 UDP 53、TCP 53 都通过了实际 DNS 查询测试。",
+            "",
+            v4_items,
+            Some(detail),
+        );
+    }
+
+    let v6_addr: SocketAddr = "[::1]:53".parse().unwrap();
+    let v6_udp = probe_local_dns(v6_addr, false, timeout);
+    let v6_tcp = probe_local_dns(v6_addr, true, timeout);
+    let v6_live = v6_udp.is_ok() && v6_tcp.is_ok();
+    let v6_reported = runtime_bool(runtime, "v6_listen_ready");
+    let v6_expected = runtime_bool(runtime, "v6_expected");
+    let v6_err = runtime_str(runtime, "v6_listen_error").trim().to_string();
+
+    let mut items = v4_items;
+    items.push(item(
+        format!("[::1]:53 UDP 53：{}", probe_result_text(&v6_udp)),
+        if v6_udp.is_ok() { "ok" } else { "bad" },
+    ));
+    items.push(item(
+        format!("[::1]:53 TCP 53：{}", probe_result_text(&v6_tcp)),
+        if v6_tcp.is_ok() { "ok" } else { "bad" },
+    ));
+    items.push(item(
+        format!(
+            "IPv6 监听启动报告：UDP={}，TCP={}，就绪={}",
+            runtime_bool(runtime, "v6_listen_udp"),
+            runtime_bool(runtime, "v6_listen_tcp"),
+            v6_reported
+        ),
+        if v6_reported { "ok" } else { "bad" },
+    ));
     let detail = json!({
         "local_mode": true,
         "listen_v4_udp": v4_udp.is_ok(),
@@ -1346,15 +1409,16 @@ fn check_ipv6_bypass(runtime: &Value, ctx: &LeakContext, is_local: bool) -> Valu
         return check(
             "ipv6",
             title,
-            STATUS_UNKNOWN,
-            "当前活动网卡没有启用 IPv6（未检测到 IPv6 地址、IPv6 默认路由或 IPv6 DNS）。IPv6 绕过检测不适用；未强制启用 IPv6，也不把这当作已验证 IPv6 DNS 安全。",
+            STATUS_SAFE,
+            "当前活动网卡没有启用 IPv6，不涉及 IPv6 绕过检查。",
             "",
-            vec![item("活动网卡未启用 IPv6：不适用", "info")],
+            vec![item("IPv6 未启用：不涉及该检查", "info")],
             Some(json!({
                 "applicable": false,
+                "ipv6_enabled": false,
                 "v6_expected": false,
                 "v6_available": false,
-                "note": "IPv6 不可用不等于已验证 IPv6 DNS 安全",
+                "note": "系统未启用 IPv6，不涉及 IPv6 检查",
             })),
         );
     }
@@ -3748,7 +3812,7 @@ mod tests {
     }
 
     #[test]
-    fn ipv6_unavailable_is_not_reported_safe() {
+    fn ipv6_unavailable_is_not_a_warning_and_not_checked() {
         let runtime = json!({
             "mode": "local",
             "v6_expected": false,
@@ -3760,16 +3824,22 @@ mod tests {
         let live = LiveSystem::empty();
         let ctx = context_for(&runtime, &live, ProxyRoute::Direct);
         let bypass = check_ipv6_bypass(&runtime, &ctx, true);
-        assert_eq!(bypass["status"], STATUS_UNKNOWN);
-        assert!(bypass["summary"].as_str().unwrap().contains("不适用"));
+        assert_eq!(bypass["status"], STATUS_SAFE);
         assert!(bypass["summary"]
             .as_str()
             .unwrap()
-            .contains("不把这当作已验证"));
+            .contains("不涉及 IPv6 绕过检查"));
 
         let family = check_adapters_family(&runtime, None, true, true);
-        assert_eq!(family["status"], STATUS_UNKNOWN);
-        assert!(family["detail"]["applicable"].as_bool() == Some(false));
+        assert_eq!(family["status"], STATUS_SAFE);
+        assert_eq!(family["detail"]["applicable"].as_bool(), Some(false));
+
+        // 构建完整的本机检查列表时，未启用 IPv6 不应出现任何 IPv6 检查项。
+        let checks = build_local_checks(&ctx, true);
+        assert!(checks.iter().all(|c| {
+            let id = c.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            id != "adapters_v6" && id != "ipv6"
+        }));
     }
 
     #[test]

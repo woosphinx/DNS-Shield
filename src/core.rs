@@ -278,12 +278,8 @@ fn compute_runtime(live: &LiveSystem, state: &PersistentState, local: &LocalRunt
                     "IPv6 本地 DNS 监听没有正常启动（{}）；为避免 IPv6 查询发不出去，系统 IPv6 DNS 没有配置为 ::1，走 IPv6 的查询可能绕过加密。",
                     detail
                 ));
-            } else {
-                warnings.push(format!(
-                    "IPv6 本地 DNS 监听不可用（{}）；当前活动网卡未启用 IPv6，系统 IPv6 DNS 未作修改，也不把这种情况当作已验证 IPv6 DNS 安全。",
-                    detail
-                ));
             }
+            // 当前活动网卡没有启用 IPv6 时不涉及 IPv6 监听，也不据此发出警告。
         } else if v6_expected && !v6_synced {
             warnings.push("IPv6 本地 DNS 监听已启动，但有些网卡的 IPv6 DNS 没改到 ::1，走 IPv6 的查询可能绕过加密。".into());
         }

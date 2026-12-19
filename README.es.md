@@ -64,20 +64,21 @@ Cambia entre 简体中文, 繁體中文（香港）, English, Français y Españ
 - Escáner de proxy local integrado que rellena los puertos habituales de Clash, v2rayN y similares.
 - Si falla el ascendente, el proxy o la ruta TUN, devuelve `SERVFAIL` en lugar de pasar en silencio a texto plano. Si falla el ascendente principal, hace un único intento de emergencia cifrado con Alibaba DoH; si también falla, sigue devolviendo `SERVFAIL`.
 
-### Prueba de fuga: tres dimensiones separadas
+### Prueba de fuga: configuración local y salida DNS
 
-La prueba se divide en **A. Configuración local**, **B. Ruta DNS** y **C. Salida DNS**, cada una con cuatro estados: **Seguro / Advertencia / Fallo / Desconocido**. Lo que no se puede verificar se marca como Desconocido, nunca como seguro por defecto.
+La prueba se divide en **Configuración local** y **Salida DNS**, cada una con cuatro estados: **Seguro / Advertencia / Fallo / Desconocido**. Lo que no se puede verificar se marca como Desconocido, nunca como seguro por defecto. Si IPv6 no está activado, no se comprueba IPv6 y no se genera ningún elemento «Desconocido».
 
-- **A. Configuración local**: DNS IPv4 / IPv6 de todas las tarjetas activas, configuración DoH nativa de Windows, `AllowFallbackToUdp`, estado del DNS local, tarjetas no administradas y ajustes DNS sin protección.
-- **B. Ruta DNS**: diseñada para consultar un subdominio aleatorio mediante el resolutor de Windows y registrar la IP de origen del resolutor recursivo en un servidor DNS autoritativo propio. **El proyecto aún no tiene un servicio DNS autoritativo operativo, así que la prueba externa real se marca como Desconocido / no completada**; las comprobaciones locales no sustituyen a una prueba externa completa.
-- **C. Salida DNS**: muestra el proveedor ascendente, la IP real del resolutor recursivo, su red/región, si coincide con lo esperado y si la región de salida DNS difiere de la del proxy. La dirección observada es **la IP de origen del resolutor recursivo**, no la IP pública que usa el navegador para visitar sitios; nunca se confunden.
+- **Configuración local**: DNS IPv4 de todas las tarjetas activas (y DNS IPv6 cuando el sistema tiene IPv6 activado), configuración DoH nativa de Windows, `AllowFallbackToUdp`, estado del DNS local, tarjetas no administradas y ajustes DNS sin protección.
+- **Salida DNS**: muestra el proveedor ascendente, la IP real del resolutor recursivo, su red/región, si coincide con lo esperado y si la región de salida DNS difiere de la del proxy. La dirección observada es **la IP de origen del resolutor recursivo**, no la IP pública que usa el navegador para visitar sitios; nunca se confunden.
+
+> La prueba de ruta DNS mediante un servidor autoritativo dedicado obligaría al usuario común a desplegar su propio dominio y servicio de prueba, así que no está integrada y ya no muestra «Desconocido» cuando no está disponible.
 
 ### Protección IPv6
 
 - El DNS IPv6 del sistema solo se apunta a `::1` cuando las escuchas UDP y TCP en `[::1]:53` arrancan correctamente; si alguna falla, se informa y no se escribe un DNS `::1` inválido.
-- Prueba por separado IPv6 UDP 53 y TCP 53 y revisa si alguna tarjeta activa tiene DNS IPv6 sin proteger.
-- Comprueba si la ruta IPv6 predeterminada puede saltarse el proxy transparente.
-- Si IPv6 no está activado, muestra «no aplica» según el estado real: no fuerza IPv6 ni considera «IPv6 no disponible» como «DNS IPv6 segura».
+- Cuando IPv6 está activado, prueba por separado IPv6 UDP 53 y TCP 53 y revisa si alguna tarjeta activa tiene DNS IPv6 sin proteger.
+- Cuando IPv6 está activado, comprueba si la ruta IPv6 predeterminada puede saltarse el proxy transparente.
+- Si IPv6 no está activado en el sistema, IPv6 no interviene en la prueba y no genera avisos ni «Desconocido»; no fuerza la activación de IPv6.
 
 ### Supervisión de cambios de red
 
@@ -145,14 +146,14 @@ El DNS seguro del navegador solo cubre ese navegador. DNS Shield configura el DN
 **¿Qué significan Seguro / Advertencia / Fallo / Desconocido en la prueba de fuga?**
 Seguro: la comprobación pasó; Advertencia: configuración anómala o región distinta; Fallo: se encontró una ruta explícita en claro o un desvío; Desconocido: no se pudo verificar. Desconocido no significa seguro; sigue la explicación que aparece en la página.
 
-**¿Por qué el punto B aparece como Desconocido?**
-La prueba real necesita un servidor DNS autoritativo propio que registre la IP de origen del resolutor recursivo. Ese servicio aún no está desplegado en el proyecto; solo existe la lógica cliente y la interfaz. El resultado se marca explícitamente como Desconocido y las comprobaciones locales no se usan como sustituto.
+**¿Y si IPv6 no está activado? ¿Por qué no aparece ningún elemento IPv6?**
+Si IPv6 no está activado, IPv6 no interviene: la prueba no genera elementos IPv6 ni muestra «Desconocido» o avisos. El DNS IPv6, las escuchas UDP/TCP 53 y las rutas IPv6 predeterminadas solo se comprueban cuando IPv6 está realmente activado.
 
 **¿La IP del resolutor recursivo es mi IP pública?**
 No. Es la IP de origen que usa un resolutor recursivo al consultar un dominio de eco. Solo indica qué resolutor atendió la consulta; la IP pública de salida del navegador es otra cosa.
 
 **¿Mostrará un desajuste entre la región de salida DNS y la del proxy?**
-Sí. El punto C muestra la región del resolutor junto a la región de salida actual del proxy. Cuando se puede identificar con fiabilidad indica si coinciden; si no, muestra Desconocido en lugar de adivinar.
+Sí. La prueba de salida DNS muestra la región del resolutor junto a la región de salida actual del proxy. Cuando se puede identificar con fiabilidad indica si coinciden; si no, muestra Desconocido en lugar de adivinar.
 
 **¿Puedo usar Cloudflare o Google desde China continental?**
 Normalmente no directamente. Configura un proxy local HTTP / SOCKS5 o un proxy transparente / TUN en **Proxy y diagnóstico**, y activa el reenvío DNS local con un ascendente extranjero. Los cinco proveedores nacionales funcionan directamente con el DNS cifrado del sistema.
@@ -193,8 +194,8 @@ Para la estructura del proyecto, opciones de línea de comandos y notas de desar
 
 Novedades:
 
-- **Prueba de fuga DNS en tres partes**: comprueba por separado la configuración DNS local (DNS IPv4/IPv6 de adaptadores activos, DoH nativo de Windows, AllowFallbackToUdp, estado del servidor DNS local, adaptadores no gestionados, DNS sin proteger), la ruta DNS real mediante un servidor DNS autoritativo externo que observa la IP de origen del resolutor recursivo, y la salida DNS (proveedor ascendente, IP y red/región del resolutor recursivo, si coincide con lo esperado y si la salida DNS difiere de la del proxy). Lo que no se puede verificar se muestra como «Desconocido», nunca como seguro por defecto.
-- **Protección IPv6 DNS**: en modo de reenvío local, el DNS IPv6 del sistema solo se apunta a ::1 tras confirmar que las escuchas IPv6 UDP 53 y TCP 53 están activas; los fallos se informan de forma explícita y no se escribe un DNS inválido. También revisa DNS IPv6 sin proteger y rutas predeterminadas IPv6 que puedan saltarse el proxy.
+- **Prueba de fuga DNS**: dos partes, configuración local y salida DNS. La configuración local cubre el DNS IPv4 de adaptadores activos (y DNS IPv6 cuando IPv6 está activado), DoH nativo de Windows, AllowFallbackToUdp, estado del servidor DNS local, adaptadores no gestionados y DNS sin proteger; la salida DNS muestra proveedor ascendente, IP y red/región del resolutor recursivo, si coincide con lo esperado y si la salida DNS coincide con la del proxy. Lo que no se puede verificar se muestra como «Desconocido», nunca como seguro por defecto; no se comprueba IPv6 cuando está desactivado y no se integra una prueba de ruta DNS autoritativa que exija al usuario desplegar su propio servicio.
+- **Protección IPv6 DNS**: en modo de reenvío local, el DNS IPv6 del sistema solo se apunta a ::1 tras confirmar que las escuchas IPv6 UDP 53 y TCP 53 están activas; los fallos se informan de forma explícita y no se escribe un DNS inválido. Cuando IPv6 está activado, revisa DNS IPv6 sin proteger y rutas predeterminadas IPv6 que puedan saltarse el proxy; IPv6 desactivado no se trata como riesgo.
 - **Supervisión dinámica de adaptadores de red**: vuelve a escanear y comprobar al aparecer una tarjeta, cambiar su DNS, alternar Wi-Fi/Ethernet, conectar o desconectar una VPN, añadir una tarjeta virtual, reanudar tras suspensión o reiniciar el servicio. Distingue tarjetas físicas y virtuales para no modificar a ciegas Clash, VPN, Hyper-V o WSL.
 - **Fail Closed y recuperación de emergencia**: no vuelve en silencio a DNS en claro si falla el DoH ascendente, el proxy HTTP/SOCKS5, Clash TUN está apagado, se corta la red, falla la escucha IPv6 o el servicio DNS local sale con error. El reenvío local devuelve SERVFAIL; el DoH del sistema mantiene AllowFallbackToUdp=false y verifica su estado; el DNS original se restaura al salir, tras un cierre anómalo, al actualizar y al desinstalar; «Volver a DNS automático» tiene prioridad y cancela otras operaciones para restablecer la conexión primero.
 - **Indicador de progreso**: las acciones largas (activar, desactivar, test de velocidad, prueba de fuga) muestran una ventana con pasos, animación, tiempo de espera y botón de emergencia «Volver a DNS automático».
