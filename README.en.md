@@ -66,7 +66,7 @@ Leak Check is split into **Local configuration** and **DNS egress**, each with f
 - When IPv6 is enabled, checks active adapter IPv6 DNS and IPv6 default routes that could bypass a transparent proxy; when IPv6 is disabled, unrelated IPv6 checks are skipped.
 - If the upstream, proxy, or TUN path fails, it returns `SERVFAIL` instead of silently using plaintext DNS. On primary upstream failure it makes one encrypted emergency attempt with Alibaba DoH; if that also fails, it still returns `SERVFAIL`.
 - Rescans automatically after adapter changes, DNS changes, Wi-Fi / Ethernet switching, VPN connect/disconnect, sleep resume, and service restart. It does not modify virtual adapters such as Clash, VPN, Hyper-V, or WSL.
-- “Restore automatic DNS” stays on the home screen and preempts other operations so network connectivity is restored first.
+- “Restore automatic DNS” and “Reset to DHCP (automatic)” stay on the DNS Settings page and preempt other operations so network connectivity is restored first.
 - Original DNS is restored on normal exit, crash, upgrade, and uninstall.
 
 ### Browser WebRTC leak protection (off by default)
@@ -86,19 +86,27 @@ Leak Check is split into **Local configuration** and **DNS egress**, each with f
 
 ## Screenshots
 
-> Captured with the built-in demo mode (`--simulate`); no real system settings are changed.
+> These screenshots come from the actual v1.3.0 interface; network names and IP addresses are masked.
 
 | Speed test | Leak check |
 | --- | --- |
 | ![Speed test](docs/screenshots/02-speed.png) | ![Leak check](docs/screenshots/03-leak.png) |
 
-| Proxy & diagnostics | Guide |
+| Proxy & diagnostics | Local DNS forwarding & split |
 | --- | --- |
-| ![Proxy and diagnostics](docs/screenshots/04-proxy.png) | ![Guide](docs/screenshots/05-guide.png) |
+| ![Proxy and diagnostics](docs/screenshots/04-proxy.png) | ![Local DNS forwarding and split](docs/screenshots/08-local-dns.png) |
+
+| DNS Settings | How it works |
+| --- | --- |
+| ![DNS Settings](docs/screenshots/06-dns-settings.png) | ![How it works](docs/screenshots/05-guide.png) |
+
+See the illustrated **[User Guide](docs/GUIDE.en.md)** for step-by-step instructions on where each feature is, how to use it, and how to recover if something goes wrong.
 
 ---
 
 ## Download and use
+
+> For illustrated step-by-step instructions, see the **[User Guide](docs/GUIDE.en.md)**.
 
 ### Requirements
 

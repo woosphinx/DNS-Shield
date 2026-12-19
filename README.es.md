@@ -66,7 +66,7 @@ Se divide en **Configuración local** y **Salida DNS**, cada una con cuatro esta
 - Con IPv6 activado, comprueba el DNS IPv6 de tarjetas activas y las rutas predeterminadas IPv6 que puedan saltarse un proxy transparente; si IPv6 no está activado, no hace comprobaciones innecesarias.
 - Si falla el ascendente, el proxy o la ruta TUN, devuelve `SERVFAIL` en lugar de pasar en silencio a DNS en claro. Si falla el ascendente principal, hace un único intento de emergencia cifrado con Alibaba DoH; si también falla, sigue devolviendo `SERVFAIL`.
 - Vuelve a analizar tras cambios de tarjeta o DNS, cambio Wi-Fi / Ethernet, conexión o desconexión VPN, reanudación tras suspensión y reinicio del servicio. No modifica tarjetas virtuales de Clash, VPN, Hyper-V o WSL.
-- «Restaurar DNS automático» permanece en la pantalla principal y tiene prioridad sobre otras operaciones para recuperar antes la conectividad.
+- «Restaurar DNS automático» y «Volver a DHCP (automático)» permanecen en la página Ajustes de DNS y tienen prioridad sobre otras operaciones para recuperar antes la conectividad.
 - El DNS original se restaura al salir con normalidad, tras un fallo, al actualizar y al desinstalar.
 
 ### Protección contra fugas de WebRTC del navegador (desactivada por defecto)
@@ -86,19 +86,27 @@ Se divide en **Configuración local** y **Salida DNS**, cada una con cuatro esta
 
 ## Capturas de pantalla
 
-> Capturadas con el modo de demostración integrado (`--simulate`); no se modifica ningún ajuste real del sistema.
+> Estas capturas proceden de la interfaz real de v1.3.0; los nombres de red y las direcciones IP están ocultos.
 
 | Prueba de velocidad | Prueba de fuga |
 | --- | --- |
 | ![Prueba de velocidad](docs/screenshots/02-speed.png) | ![Prueba de fuga](docs/screenshots/03-leak.png) |
 
-| Proxy y diagnóstico | Guía de uso |
+| Proxy y diagnóstico | Reenvío DNS local y split |
 | --- | --- |
-| ![Proxy y diagnóstico](docs/screenshots/04-proxy.png) | ![Guía de uso](docs/screenshots/05-guide.png) |
+| ![Proxy y diagnóstico](docs/screenshots/04-proxy.png) | ![Reenvío DNS local y split](docs/screenshots/08-local-dns.png) |
+
+| Ajustes de DNS | Guía de uso |
+| --- | --- |
+| ![Ajustes de DNS](docs/screenshots/06-dns-settings.png) | ![Guía de uso](docs/screenshots/05-guide.png) |
+
+Consulta la **[Guía de uso](docs/GUIDE.es.md)** ilustrada para ver los pasos detallados: dónde está cada función, cómo usarla y cómo recuperarse si algo va mal.
 
 ---
 
 ## Descarga y uso
+
+> Para los pasos ilustrados, consulta la **[Guía de uso](docs/GUIDE.es.md)**.
 
 ### Requisitos
 

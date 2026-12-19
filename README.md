@@ -66,7 +66,7 @@ Windows 11 自带加密 DNS（DoH），但入口藏得深，每家服务商的�
 - 系统启用 IPv6 时，检查活动网卡的 IPv6 DNS 和可能绕过透明代理的 IPv6 默认路由；未启用 IPv6 时不做无关检查；
 - 上游、代理或 TUN 路径失败时返回 `SERVFAIL`，不静默改用明文 DNS；主上游失败时只用阿里 DoH 做一次加密应急尝试，仍失败仍返回 `SERVFAIL`；
 - 网卡上线、DNS 变化、Wi-Fi / 有线切换、VPN 连接或断开、休眠恢复、服务重启后自动重新扫描；不会擅自修改 Clash、VPN、Hyper-V、WSL 等虚拟网卡；
-- 首页始终保留「改回自动 DNS」，点了会优先抢占并取消其他操作，先恢复网络连通；
+- 「DNS 设置」页始终保留「恢复自动 DNS」和「改回自动获取（DHCP）」，点了会优先抢占并取消其他操作，先恢复网络连通；
 - 正常退出、异常崩溃、升级和卸载都有原始 DNS 恢复逻辑。
 
 ### 浏览器 WebRTC 防泄露（默认关闭）
@@ -86,19 +86,27 @@ Windows 11 自带加密 DNS（DoH），但入口藏得深，每家服务商的�
 
 ## 界面截图
 
-> 以下截图使用程序内置的演示模式（`--simulate`）截取，不会改动电脑的真实设置。
+> 以下截图来自 v1.3.0 的实际界面，图中的网络名称和 IP 已隐藏。
 
 | 测速 | 泄露检测 |
 | --- | --- |
 | ![测速](docs/screenshots/02-speed.png) | ![泄露检测](docs/screenshots/03-leak.png) |
 
-| 代理与诊断 | 使用说明 |
+| 代理与诊断 | 本地 DNS 转发与分流 |
 | --- | --- |
-| ![代理与诊断](docs/screenshots/04-proxy.png) | ![使用说明](docs/screenshots/05-guide.png) |
+| ![代理与诊断](docs/screenshots/04-proxy.png) | ![本地 DNS 转发与分流](docs/screenshots/08-local-dns.png) |
+
+| DNS 设置 | 使用说明 |
+| --- | --- |
+| ![DNS 设置](docs/screenshots/06-dns-settings.png) | ![使用说明](docs/screenshots/05-guide.png) |
+
+完整的图文操作步骤见 **[使用说明书](docs/GUIDE.md)**：按界面顺序说明每个功能怎么打开、怎么使用、出问题怎么恢复。
 
 ---
 
 ## 下载与使用
+
+> 图文操作步骤（每个功能怎么打开、怎么用、怎么恢复）见 **[使用说明书](docs/GUIDE.md)**。
 
 ### 系统要求
 

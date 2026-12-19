@@ -66,7 +66,7 @@ Le test est divisé en **Configuration locale** et **Sortie DNS**, chacune avec 
 - Lorsque IPv6 est activé, vérifie le DNS IPv6 des cartes actives et les routes par défaut IPv6 pouvant contourner un proxy transparent ; sinon, aucune vérification IPv6 superflue.
 - En cas d'échec de l'amont, du proxy ou du chemin TUN, renvoie `SERVFAIL` au lieu de passer silencieusement en clair. En cas d'échec de l'amont principal, une seule tentative d'urgence chiffrée avec Alibaba DoH est faite ; si elle échoue aussi, `SERVFAIL` est renvoyé.
 - Nouvelle analyse après changement de carte ou de DNS, bascule Wi-Fi / Ethernet, connexion ou déconnexion VPN, réveil après veille et redémarrage du service. Ne modifie pas les cartes virtuelles Clash, VPN, Hyper-V ou WSL.
-- « Rétablir le DNS automatique » reste sur l'accueil et préempte les autres opérations pour rétablir d'abord la connectivité.
+- « Rétablir le DNS automatique » et « Revenir à DHCP (automatique) » restent sur la page Paramètres DNS et préemptent les autres opérations pour rétablir d'abord la connectivité.
 - La configuration DNS d'origine est restaurée à la sortie normale, au plantage, à la mise à jour et à la désinstallation.
 
 ### Protection contre les fuites WebRTC du navigateur (désactivée par défaut)
@@ -86,19 +86,27 @@ Le test est divisé en **Configuration locale** et **Sortie DNS**, chacune avec 
 
 ## Captures d'écran
 
-> Capturées avec le mode démo intégré (`--simulate`) ; aucun réglage réel du système n'est modifié.
+> Ces captures proviennent de l'interface réelle v1.3.0 ; les noms de réseaux et les adresses IP sont masqués.
 
 | Test de débit | Test de fuite |
 | --- | --- |
 | ![Test de débit](docs/screenshots/02-speed.png) | ![Test de fuite](docs/screenshots/03-leak.png) |
 
-| Proxy et diagnostic | Guide d'utilisation |
+| Proxy et diagnostic | Transfert DNS local et routage |
 | --- | --- |
-| ![Proxy et diagnostic](docs/screenshots/04-proxy.png) | ![Guide d'utilisation](docs/screenshots/05-guide.png) |
+| ![Proxy et diagnostic](docs/screenshots/04-proxy.png) | ![Transfert DNS local et routage](docs/screenshots/08-local-dns.png) |
+
+| Paramètres DNS | Guide d'utilisation |
+| --- | --- |
+| ![Paramètres DNS](docs/screenshots/06-dns-settings.png) | ![Guide d'utilisation](docs/screenshots/05-guide.png) |
+
+Voir le **[Guide d’utilisation](docs/GUIDE.fr.md)** illustré pour les étapes détaillées : où se trouve chaque fonction, comment l'utiliser et comment récupérer en cas de problème.
 
 ---
 
 ## Téléchargement et utilisation
+
+> Pour les étapes illustrées, voir le **[Guide d’utilisation](docs/GUIDE.fr.md)**.
 
 ### Configuration requise
 

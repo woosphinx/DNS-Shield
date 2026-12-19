@@ -41,7 +41,8 @@ dnsshield-rs/
   assets/                  图标资源（以 base64 文本 .b64 保存，构建时由 build.rs 解码到 OUT_DIR）
   docs/
     DEVELOPMENT.md         本文件
-    screenshots/           README 用界面截图（演示模式）
+    GUIDE*.md              五种语言的图文使用说明书
+    screenshots/           README 与使用说明书配图（实际界面，网络名和 IP 已隐藏）
 ```
 
 ## 构建
