@@ -808,6 +808,7 @@ fn build_public_state(
         "local_proxy": local_json,
         "rules": crate::rules::status(),
         "autostart": autostart_json,
+        "webrtc_guard": crate::webrtc_guard::public_json(state.webrtc_guard),
         "diagnose": state.diagnose,
         "meta": {
             "version": crate::VERSION,
@@ -2211,6 +2212,41 @@ impl Core {
             }
             Err(e) => json!({ "ok": false, "error": e }),
         }
+    }
+
+    /// 打开 / 关闭浏览器 WebRTC 防泄露。演示模式下只改内存里的状态。
+    pub fn set_webrtc_guard(&self, enabled: bool) -> Value {
+        let _ticket = match self.begin_op() {
+            Ok(t) => t,
+            Err(v) => return v,
+        };
+        if !self.simulated {
+            if let Err(e) = crate::webrtc_guard::set_enabled(enabled, &self.data_dir) {
+                return json!({ "ok": false, "error": e });
+            }
+        }
+        let save_result = {
+            let mut inner = self.inner.lock();
+            inner.store.state_mut().webrtc_guard = enabled;
+            let res = inner.store.save();
+            if res.is_ok() {
+                Self::bump(&mut inner);
+            }
+            res
+        };
+        if let Err(e) = save_result {
+            // 保存失败时把浏览器策略恢复原状，避免界面状态和系统实际设置不一致。
+            if !self.simulated {
+                let _ = crate::webrtc_guard::set_enabled(!enabled, &self.data_dir);
+            }
+            return json!({ "ok": false, "error": format!("保存设置失败：{}", e) });
+        }
+        self.log(&format!(
+            "浏览器 WebRTC 防泄露已{}",
+            if enabled { "打开" } else { "关闭" }
+        ));
+        self.notify();
+        json!({ "ok": true, "webrtc_guard": crate::webrtc_guard::public_json(enabled) })
     }
 
     fn busy() -> Value {

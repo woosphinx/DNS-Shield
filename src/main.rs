@@ -27,6 +27,7 @@ mod system_backend;
 mod update;
 mod util;
 mod watchdog;
+mod webrtc_guard;
 
 use core::Core;
 use serde_json::json;

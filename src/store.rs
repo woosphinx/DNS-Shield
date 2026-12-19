@@ -36,6 +36,8 @@ pub struct PersistentState {
     pub diagnose: Option<Value>,
     /// 升级重启期间置为 true：旧进程退出时保留 DNS 配置，由新进程接管；看门狗不会把这次退出当成崩溃。
     pub restarting: bool,
+    /// 是否开启浏览器 WebRTC 防泄露（写入 Chromium 系浏览器的企业策略）。
+    pub webrtc_guard: bool,
 }
 
 impl Default for PersistentState {
@@ -58,6 +60,7 @@ impl Default for PersistentState {
             local_proxy: None,
             diagnose: None,
             restarting: false,
+            webrtc_guard: false,
         }
     }
 }

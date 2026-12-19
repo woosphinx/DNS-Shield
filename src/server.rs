@@ -652,6 +652,33 @@ fn route_api(
                 ),
             }
         }
+        ("GET", "/api/webrtc_guard") => {
+            let st = core.get_public_state();
+            let wg = st.get("webrtc_guard").cloned().unwrap_or(Value::Null);
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&json!({"ok": true, "webrtc_guard": wg})),
+                None,
+            )
+        }
+        ("POST", "/api/webrtc_guard") => {
+            let body = req.json_body();
+            match body.get("enabled").and_then(|v| v.as_bool()) {
+                Some(enabled) => (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&core.set_webrtc_guard(enabled)),
+                    None,
+                ),
+                None => (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&json!({"ok": false, "error": "缺少 enabled 参数"})),
+                    None,
+                ),
+            }
+        }
         ("POST", "/api/rules/update") => (
             200,
             json_ct.to_string(),

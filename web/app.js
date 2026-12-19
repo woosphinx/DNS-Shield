@@ -961,6 +961,44 @@
     }
   }
 
+  async function toggleWebrtcGuard() {
+    if (ui.busy || !S) return;
+    const wg = S.webrtc_guard || {};
+    if (wg.supported === false) return;
+    const want = !wg.enabled;
+    const seq = ui.seq || 0;
+    ui.busy = 'webrtc_guard';
+    const workToken = showWork(
+      want ? '正在开启 WebRTC 防泄露' : '正在关闭 WebRTC 防泄露',
+      [want ? '写入浏览器防泄露策略' : '恢复浏览器原来的策略', '确认设置结果'],
+      want ? '重启 Chrome、Edge 或 Brave 后生效。' : '已恢复原来的浏览器策略。',
+      { icon: 'shield' }
+    );
+    render();
+    try {
+      const res = await api('/api/webrtc_guard', { method: 'POST', body: { enabled: want } });
+      if (seq !== (ui.seq || 0)) return;
+      if (res && res.webrtc_guard) S.webrtc_guard = res.webrtc_guard;
+      hideWork(workToken);
+      render();
+      if (res && res.ok === false) {
+        toast('error', T('WebRTC 防泄露设置失败'), res.error || T('Windows 没有给出原因'));
+      } else {
+        toast('success', want ? T('已开启 WebRTC 防泄露') : T('已关闭 WebRTC 防泄露'), want ? T('重启 Chrome、Edge 或 Brave 后生效。') : T('已恢复原来的浏览器策略。'));
+      }
+    } catch (err) {
+      if (seq !== (ui.seq || 0)) return;
+      hideWork(workToken);
+      render();
+      toast('error', T('操作失败'), err.message);
+    } finally {
+      if (seq === (ui.seq || 0)) {
+        ui.busy = null;
+        render();
+      }
+    }
+  }
+
   function compactProviderOptions(selected, cnOnly) {
     return (S.providers || [])
       .filter((p) => cnOnly ? p.region === 'cn' : p.region === 'intl')
@@ -1185,6 +1223,18 @@
       '<span class="home-policy-hint">' + T('未知域名：') + esc(unknownPolicyLabel(lpUnknown)) + '</span>' +
       '<button class="link-btn home-link" type="button" data-action="nav" data-page="proxy">' + T('代理与诊断') + ' →</button>' +
     '</div>';
+    const wg = S.webrtc_guard || {};
+    const wgEnabled = !!wg.enabled;
+    const wgSupported = wg.supported !== false;
+    const webrtcRow = '<div class="home-webrtc-row">' +
+      '<div class="home-webrtc-copy">' +
+        '<span class="home-webrtc-title">' + icon('shield') + T('浏览器 WebRTC 防泄露') + '</span>' +
+        '<small>' + T('对 Chrome、Edge、Brave 生效，重启浏览器后生效') + '</small>' +
+      '</div>' +
+      '<button class="home-webrtc-switch' + (wgEnabled ? ' on' : '') + '" type="button" data-action="webrtc-guard-toggle" aria-pressed="' + (wgEnabled ? 'true' : 'false') + '"' + ((!wgSupported || ui.busy) ? ' disabled' : '') + ' title="' + esc(T(wgEnabled ? '关闭浏览器 WebRTC 防泄露' : '开启浏览器 WebRTC 防泄露')) + '">' +
+        '<span class="home-toggle-track"><span class="home-toggle-knob"></span></span>' +
+      '</button>' +
+    '</div>';
     const routeCard = '<section class="home-route-card' + (splitView ? '' : ' is-single') + '">' +
       '<div class="home-route-head">' +
         '<div class="home-route-title">' + icon('route') + '<span>' + T('DNS 选择') + '</span>' +
@@ -1216,6 +1266,7 @@
             '</label>' +
           '</div>') +
       routeHint +
+      webrtcRow +
     '</section>';
 
     /* 高级信息默认折叠：普通用户不需要理解这些参数 */
@@ -3205,6 +3256,8 @@
         render();
       } else if (action === 'autostart-toggle') {
         toggleAutostart();
+      } else if (action === 'webrtc-guard-toggle') {
+        toggleWebrtcGuard();
       } else if (action === 'toggle-panel') {
         const panel = target.getAttribute('data-panel');
         if (panel && ui.collapsed && Object.prototype.hasOwnProperty.call(ui.collapsed, panel)) {
