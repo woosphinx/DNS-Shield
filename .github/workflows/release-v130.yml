@@ -2,12 +2,13 @@ name: release-v1.3.0-home-dns
 on:
   push:
     paths:
-      - '.release/trigger-home-dns'
+      - '.release/trigger-home-dns*'
 permissions:
   contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,7 +17,7 @@ jobs:
       - name: Apply source
         run: |
           set -euo pipefail
-          curl -L --fail -o /tmp/src.zip "https://aka.doubaocdn.com/s/SVfCFI9ocU"
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/src.zip "https://aka.doubaocdn.com/s/SVfCFI9ocU"
           unzip -o /tmp/src.zip -d "$GITHUB_WORKSPACE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -28,9 +29,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/assets
-          curl -L --fail -o /tmp/assets/DNSShield.exe "https://aka.doubaocdn.com/s/Xgr062FcTm"
-          curl -L --fail -o /tmp/assets/WebView2Loader.dll "https://aka.doubaocdn.com/s/apyD2zgmEH"
-          curl -L --fail -o /tmp/assets/DNSShield-v1.3.0-windows-x64.zip "https://aka.doubaocdn.com/s/WPAGCAgb6Q"
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/assets/DNSShield.exe "https://aka.doubaocdn.com/s/Xgr062FcTm"
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/assets/WebView2Loader.dll "https://aka.doubaocdn.com/s/apyD2zgmEH"
+          curl -4 -L --fail --connect-timeout 20 --max-time 180 --retry 3 -o /tmp/assets/DNSShield-v1.3.0-windows-x64.zip "https://aka.doubaocdn.com/s/WPAGCAgb6Q"
           gh release delete v1.3.0 --yes --cleanup-tag || true
           git fetch origin main
           TARGET=$(git rev-parse origin/main)
