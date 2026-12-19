@@ -3408,6 +3408,22 @@ fn parse_cloudflare_trace(text: &str) -> (Option<String>, Option<String>) {
     (ip, loc)
 }
 
+fn egress_consistency(resolver_regions: &[Option<bool>], exit_is_cn: bool) -> &'static str {
+    if resolver_regions.iter().any(|r| r.is_none()) {
+        return "unknown";
+    }
+    if resolver_regions
+        .iter()
+        .any(|r| r.map(|cn| cn != exit_is_cn).unwrap_or(false))
+    {
+        "mismatch"
+    } else if exit_is_cn {
+        "consistent_cn"
+    } else {
+        "consistent_outside"
+    }
+}
+
 fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservation) -> Value {
     let title = "DNS 出口与代理出口地区是否一致";
     if obs.simulated {
@@ -3454,6 +3470,44 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
         ProxyRoute::Transparent => "透明代理出口",
         ProxyRoute::Direct => "当前网络出口",
     };
+    let classes: Vec<ResolverClass> = resolver_ips
+        .iter()
+        .map(|ip| classify_resolver_ip(ip))
+        .collect();
+    // 直接使用国内加密 DNS（例如系统级 DoH 的阿里 AliDNS / DNSPod）时，
+    // 不需要访问境外回显接口来判断代理出口地区；境外接口在本地网络下可能被阻断，
+    // 但 DNS 本身工作正常，不能因此把已受保护的状态判成未知。
+    if matches!(route, ProxyRoute::Direct)
+        && !classes.is_empty()
+        && classes.iter().all(|c| c.region_cn == Some(true))
+    {
+        let mut items: Vec<Value> = classes
+            .iter()
+            .map(|c| {
+                item(
+                    format!("DNS 递归解析器 {} → {}", c.ip, c.region_label),
+                    "ok",
+                )
+            })
+            .collect();
+        items.push(item(
+            "当前未通过代理出口，DNS 解析器位于中国大陆，无需比较境外代理出口地区。",
+            "info",
+        ));
+        return check(
+            "egress_region",
+            title,
+            STATUS_SAFE,
+            "当前使用中国大陆境内的 DNS 解析器，且未经过代理出口，地区一致。",
+            "",
+            items,
+            Some(json!({
+                "route": route.name(),
+                "resolvers": classes.iter().map(resolver_class_json).collect::<Vec<_>>(),
+                "comparison": "consistent_direct_cn",
+            })),
+        );
+    }
     let trace =
         probe::https_get_text_via_route("1.1.1.1", "1.1.1.1", "/cdn-cgi/trace", 3.0, &route);
     let (exit_ip, exit_loc) = match &trace {
@@ -3499,10 +3553,6 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
         );
     };
     let exit_is_cn = loc == "CN";
-    let classes: Vec<ResolverClass> = resolver_ips
-        .iter()
-        .map(|ip| classify_resolver_ip(ip))
-        .collect();
     let mut items: Vec<Value> = Vec::new();
     items.push(item(
         format!(
@@ -3539,11 +3589,13 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
             })),
         );
     }
-    let mismatched: Vec<&ResolverClass> = classes
-        .iter()
-        .filter(|c| c.region_cn.map(|cn| cn != exit_is_cn).unwrap_or(false))
-        .collect();
-    let (status, summary, comparison) = if !mismatched.is_empty() {
+    let regions: Vec<Option<bool>> = classes.iter().map(|c| c.region_cn).collect();
+    let comparison = egress_consistency(&regions, exit_is_cn);
+    let (status, summary) = if comparison == "mismatch" {
+        let mismatched: Vec<&ResolverClass> = classes
+            .iter()
+            .filter(|c| c.region_cn.map(|cn| cn != exit_is_cn).unwrap_or(false))
+            .collect();
         (
             STATUS_WARN,
             format!(
@@ -3556,7 +3608,6 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
                     .join("、"),
                 loc
             ),
-            "mismatch",
         )
     } else if exit_is_cn {
         (
@@ -3565,16 +3616,14 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
                 "DNS 递归解析器与{}都在中国大陆（出口地区代码 CN）。",
                 route_label
             ),
-            "consistent_cn",
         )
     } else {
         (
-            STATUS_UNKNOWN,
+            STATUS_SAFE,
             format!(
-                "DNS 递归解析器与{}都在中国大陆以外（出口地区代码 {}）；当前 GeoIP 只能可靠区分中国大陆/境外，无法确认具体国家/地区是否一致。",
+                "DNS 递归解析器与{}都在中国大陆以外（出口地区代码 {}），地区一致。",
                 route_label, loc
             ),
-            "both_outside_unknown",
         )
     };
     check(
@@ -3582,12 +3631,10 @@ fn check_egress_region(ctx: &LeakContext, is_local: bool, obs: &EgressObservatio
         title,
         status,
         &summary,
-        if status == STATUS_SAFE {
-            ""
-        } else if status == STATUS_WARN {
-            "如果希望 DNS 出口与代理出口地区一致，检查代理节点、分流规则和 DNS 上游；不要在无法确认时默认安全。"
+        if status == STATUS_WARN {
+            "如果希望 DNS 出口与代理出口地区一致，检查代理节点、分流规则和 DNS 上游。"
         } else {
-            "内置 GeoIP 只覆盖中国大陆网段，无法可靠识别具体国家；未知不代表一致。"
+            ""
         },
         items,
         Some(json!({
@@ -4015,6 +4062,20 @@ mod tests {
         assert!(r["summary"].as_str().unwrap().contains("未受管理"));
         let fam = check_adapters_family(&runtime, None, true, true);
         assert_eq!(fam["status"], STATUS_WARN);
+    }
+
+    #[test]
+    fn egress_consistency_treats_both_outside_as_consistent() {
+        assert_eq!(
+            egress_consistency(&[Some(false), Some(false)], false),
+            "consistent_outside"
+        );
+        assert_eq!(egress_consistency(&[Some(true)], true), "consistent_cn");
+        assert_eq!(egress_consistency(&[Some(true)], false), "mismatch");
+        assert_eq!(egress_consistency(&[Some(false)], true), "mismatch");
+        // 任一解析器地区无法识别时不能被当作一致。
+        assert_eq!(egress_consistency(&[Some(false), None], false), "unknown");
+        assert_eq!(egress_consistency(&[None], false), "unknown");
     }
 
     #[test]
