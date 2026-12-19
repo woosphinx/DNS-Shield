@@ -59,7 +59,7 @@ Switch between 简体中文, 繁體中文（香港）, English, Français, and E
 
 - Listens on `127.0.0.1:53` and `[::1]:53` (UDP + TCP) and forwards queries to upstream over HTTPS.
 - Supports local **HTTP / SOCKS5** proxies (including username/password auth) and **transparent proxy / TUN** without a local port.
-- **Smart routing**: domestic domains go to a domestic DoH resolver directly, overseas domains go to an overseas DoH resolver; unknown domains can prefer domestic, prefer overseas, or prefer privacy (never sent to a domestic DNS resolver first).
+- **Smart routing**: domestic domains go to a domestic DoH resolver directly, overseas domains go to an overseas DoH resolver; unknown domains prefer overseas by default (sent directly to the overseas DoH resolver), and can be switched to prefer domestic or privacy (never sent to a domestic DNS resolver first).
 - Routing lists come from `Loyalsoldier/v2ray-rules-dat` and `Loyalsoldier/geoip`, with automatic and manual updates.
 - Built-in local proxy scanner fills in common Clash, v2rayN, and similar ports.
 - If the upstream, proxy, or TUN path fails, it returns `SERVFAIL` instead of silently using plaintext. On primary upstream failure it makes one encrypted emergency attempt with Alibaba DoH; if that also fails, it still returns `SERVFAIL`.

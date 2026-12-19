@@ -59,7 +59,7 @@ Cambia entre 简体中文, 繁體中文（香港）, English, Français y Españ
 
 - Escucha en `127.0.0.1:53` y `[::1]:53` (UDP + TCP) y reenvía las consultas por HTTPS.
 - Admite proxies locales **HTTP / SOCKS5** (con usuario y contraseña) y **proxy transparente / TUN** sin puerto local.
-- **Enrutamiento inteligente**: los dominios nacionales van directos a un DoH nacional y los extranjeros a un DoH extranjero; para dominios desconocidos puedes preferir nacional, extranjero o privacidad (nunca se envía primero a un DNS nacional).
+- **Enrutamiento inteligente**: los dominios nacionales van directos a un DoH nacional y los extranjeros a un DoH extranjero; para dominios desconocidos se prefiere el extranjero por defecto (directo al DoH extranjero) y se puede cambiar a prioridad nacional o privacidad (nunca se envía primero a un DNS nacional).
 - Las listas proceden de `Loyalsoldier/v2ray-rules-dat` y `Loyalsoldier/geoip`, con actualización automática y manual.
 - Escáner de proxy local integrado que rellena los puertos habituales de Clash, v2rayN y similares.
 - Si falla el ascendente, el proxy o la ruta TUN, devuelve `SERVFAIL` en lugar de pasar en silencio a texto plano. Si falla el ascendente principal, hace un único intento de emergencia cifrado con Alibaba DoH; si también falla, sigue devolviendo `SERVFAIL`.

@@ -59,7 +59,7 @@ Basculez entre 简体中文, 繁體中文（香港）, English, Français et Esp
 
 - Écoute sur `127.0.0.1:53` et `[::1]:53` (UDP + TCP) et transmet les requêtes en HTTPS.
 - Prend en charge les proxys locaux **HTTP / SOCKS5** (avec identifiant/mot de passe) et le **proxy transparent / TUN** sans port local.
-- **Routage intelligent** : les domaines nationaux vont directement à un DoH national, les domaines étrangers à un DoH étranger ; pour les domaines inconnus, choisissez priorité nationale, étrangère ou confidentialité (jamais envoyé d'abord à un DNS national).
+- **Routage intelligent** : les domaines nationaux vont directement à un DoH national, les domaines étrangers à un DoH étranger ; pour les domaines inconnus, la priorité étrangère est appliquée par défaut (directement au DoH étranger), avec possibilité de choisir priorité nationale ou confidentialité (jamais envoyé d'abord à un DNS national).
 - Listes fournies par `Loyalsoldier/v2ray-rules-dat` et `Loyalsoldier/geoip`, avec mise à jour automatique ou manuelle.
 - Scanner de proxy local intégré pour remplir les ports courants de Clash, v2rayN, etc.
 - Si l'amont, le proxy ou le chemin TUN échoue, l'application renvoie `SERVFAIL` au lieu de passer silencieusement en clair. En cas d'échec de l'amont principal, une seule tentative d'urgence chiffrée avec Alibaba DoH est faite ; si elle échoue aussi, `SERVFAIL` est renvoyé.

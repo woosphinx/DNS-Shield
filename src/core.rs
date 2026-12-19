@@ -2060,7 +2060,7 @@ impl Core {
                 })
                 .unwrap_or_default()
         } else {
-            UnknownPolicy::DomesticFirst
+            UnknownPolicy::default()
         };
         json!({
             "running": info.running,
@@ -3715,7 +3715,7 @@ impl Core {
                         })
                     }
                 },
-                _ => UnknownPolicy::DomesticFirst,
+                _ => UnknownPolicy::default(),
             };
             return self.local_proxy_enable_locked(
                 provider_id,
@@ -3724,7 +3724,7 @@ impl Core {
                 epoch,
             );
         }
-        self.local_proxy_enable_locked(provider_id, None, UnknownPolicy::DomesticFirst, epoch)
+        self.local_proxy_enable_locked(provider_id, None, UnknownPolicy::default(), epoch)
     }
 
     /// 分流模式下的国内上游：必须是国内服务商，并且直连 DoH 探测可用。

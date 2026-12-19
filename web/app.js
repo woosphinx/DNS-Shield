@@ -122,7 +122,7 @@
   }
 
   function normUnknownPolicy(value) {
-    return value === 'foreign' || value === 'privacy' ? value : 'domestic';
+    return value === 'domestic' || value === 'privacy' ? value : 'foreign';
   }
 
   function unknownPolicyLabel(value) {

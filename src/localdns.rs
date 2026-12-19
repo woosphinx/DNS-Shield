@@ -32,9 +32,9 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum UnknownPolicy {
     /// 国内优先：先问国内上游；有中国 IP 数据时，若返回的 IP 不像国内结果，再改用国外上游。
-    #[default]
     DomesticFirst,
     /// 国外优先：未知域名直接问国外上游，不经过国内上游。
+    #[default]
     ForeignFirst,
     /// 隐私优先：未知域名绝不发给国内上游，直接问指定的国外加密 DNS；国外失败直接 SERVFAIL。
     PrivacyFirst,
@@ -582,7 +582,7 @@ impl LocalDnsService {
         *self.shared.mode.write() = "single".to_string();
         *self.shared.provider.write() = Some(provider);
         *self.shared.domestic_provider.write() = None;
-        *self.shared.unknown_policy.write() = UnknownPolicy::DomesticFirst;
+        *self.shared.unknown_policy.write() = UnknownPolicy::default();
         *self.shared.proxy.write() = route;
         // 换了上游或线路，旧缓存不能再用
         self.shared.cache.lock().clear();
@@ -1378,7 +1378,7 @@ mod tests {
 
     #[test]
     fn unknown_policy_parse_and_labels() {
-        assert_eq!(UnknownPolicy::parse(None), UnknownPolicy::DomesticFirst);
+        assert_eq!(UnknownPolicy::parse(None), UnknownPolicy::ForeignFirst);
         assert_eq!(
             UnknownPolicy::from_str("domestic"),
             Some(UnknownPolicy::DomesticFirst)
