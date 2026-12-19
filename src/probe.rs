@@ -6,8 +6,8 @@
 #![allow(dead_code)]
 
 use crate::dns;
-use crate::proxy::{self, ProxyEndpoint};
 use crate::providers::Provider;
+use crate::proxy::{self, ProxyRoute};
 use crate::util::{b64url_nopad, now_iso, round1};
 use native_tls::{HandshakeError, TlsConnector};
 use serde_json::{json, Map, Value};
@@ -57,6 +57,7 @@ pub fn describe_code(code: &str) -> (String, String) {
         "proxy_auth" => ("代理认证没通过（用户名或密码不对）", "检查代理设置里的用户名和密码，或者关掉代理认证"),
         "proxy_reject" => ("代理不让连这个目标", "检查代理软件的分流规则，或者换个节点再试"),
         "proxy_protocol" => ("代理的回应看不懂（代理类型和端口可能不匹配）", "确认代理类型（HTTP 还是 SOCKS5）和端口是对应的。比如 Clash Verge 的混合端口一般两种都支持"),
+        "proxy_path_unverified" => ("代理路径未验证", "确认透明代理 / TUN 已开启，并且在系统路由里接管了发往境外 DNS 的流量；无法确认时 DNS Shield 不会直接连接境外 DNS"),
         "invalid" => ("对方返回的内容格式不对", "这个节点返回的内容解析不了，换一个服务商试试"),
         _ => ("出了点问题", "检查一下网络环境后再试"),
     };
@@ -121,7 +122,11 @@ fn connect_tcp(ip: &str, port: u16, deadline: Instant) -> Result<TcpStream, Prob
         Err(_) => {
             // 主机名（代理或特殊场景）解析
             use std::net::ToSocketAddrs;
-            match (ip, port).to_socket_addrs().ok().and_then(|it| it.into_iter().next()) {
+            match (ip, port)
+                .to_socket_addrs()
+                .ok()
+                .and_then(|it| it.into_iter().next())
+            {
                 Some(a) => a,
                 None => return Err(err("network", Some(&format!("无法解析地址：{}", ip)))),
             }
@@ -147,7 +152,11 @@ fn classify_tls_error(e: &native_tls::Error) -> ProbeError {
         || text.contains("expired")
     {
         "tls_cert"
-    } else if text.contains("timed out") || text.contains("timeout") || text.contains("10060") || text.contains("would block") {
+    } else if text.contains("timed out")
+        || text.contains("timeout")
+        || text.contains("10060")
+        || text.contains("would block")
+    {
         "tls_timeout"
     } else if text.contains("reset")
         || text.contains("forcibly closed")
@@ -171,7 +180,9 @@ fn classify_tls_error(e: &native_tls::Error) -> ProbeError {
 }
 
 fn set_stream_timeouts(stream: &TcpStream, deadline: Instant) {
-    let rem = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(50));
+    let rem = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(50));
     stream.set_read_timeout(Some(rem)).ok();
     stream.set_write_timeout(Some(rem)).ok();
 }
@@ -214,20 +225,37 @@ impl Write for Conn {
     }
 }
 
-/// 建立到 DoH 节点的加密连接（可经本地代理）。返回连接与 TCP 建连耗时（秒）。
+/// 建立到 DoH 节点的加密连接。Direct 明确直连；Local 走本地 HTTP/SOCKS5 代理；
+/// Transparent 在每次 TCP 建连前后都确认系统路由经过 TUN，确认不了就失败，绝不静默直连。
 fn open_doh_conn(
     ip: &str,
     host: &str,
     port: u16,
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
     alpn_h2: bool,
 ) -> Result<Conn, ProbeError> {
     let start = Instant::now();
     let deadline = start + Duration::from_secs_f64(timeout.max(0.2));
-    let tcp = match proxy {
-        Some(p) => proxy::connect_via_proxy(p, host, port, deadline)?,
-        None => connect_tcp(ip, port, deadline)?,
+    let tcp = match route {
+        ProxyRoute::Direct => connect_tcp(ip, port, deadline)?,
+        ProxyRoute::Local(p) => {
+            // 必须把已经选定/校验过的目标 IP 交给本地代理，而不是把主机名交回给代理再解析。
+            // 本机 Clash/Mihomo 等代理有自己的一套 DNS，遇到被污染的域名（如 dns.google）会
+            // 解析到错误 IP；即使代理链路本身可用，TLS 也会在错误的服务器上失败。
+            // 目标使用 IP，TLS 的 SNI 与证书校验仍由下面的 `host` 完成。
+            proxy::connect_via_proxy(p, ip, port, deadline)?
+        }
+        ProxyRoute::Transparent => {
+            proxy::ensure_transparent_route(ip)?;
+            let stream = connect_tcp(ip, port, deadline)?;
+            // 建连过程中 TUN 可能刚好被关掉：再确认一次当前最佳路由仍经过 TUN；否则立即丢弃连接。
+            if let Err(e) = proxy::ensure_transparent_route(ip) {
+                drop(stream);
+                return Err(e);
+            }
+            stream
+        }
     };
     set_stream_timeouts(&tcp, deadline);
     if Instant::now() >= deadline {
@@ -244,8 +272,12 @@ fn open_doh_conn(
                     Err(e) => return Err(classify_tls_error(&e)),
                 }
             }
-            tls.get_ref().set_read_timeout(Some(Duration::from_secs_f64(timeout.max(0.2)))).ok();
-            tls.get_ref().set_write_timeout(Some(Duration::from_secs_f64(timeout.max(0.2)))).ok();
+            tls.get_ref()
+                .set_read_timeout(Some(Duration::from_secs_f64(timeout.max(0.2))))
+                .ok();
+            tls.get_ref()
+                .set_write_timeout(Some(Duration::from_secs_f64(timeout.max(0.2))))
+                .ok();
             if Instant::now() >= deadline {
                 return Err(err("tls_timeout", None));
             }
@@ -299,7 +331,8 @@ fn decode_chunked(body: &[u8]) -> Result<Vec<u8>, String> {
         };
         let size_text = String::from_utf8_lossy(&body[pos..pos + line_end]);
         let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16).map_err(|_| "chunked 长度非法".to_string())?;
+        let size =
+            usize::from_str_radix(size_text, 16).map_err(|_| "chunked 长度非法".to_string())?;
         pos += line_end + 2;
         if size == 0 {
             break;
@@ -320,7 +353,11 @@ struct HttpResponse {
     reusable: bool,
 }
 
-fn read_http_response(conn: &mut Conn, deadline: Instant, max_body: usize) -> Result<HttpResponse, ProbeError> {
+fn read_http_response(
+    conn: &mut Conn,
+    deadline: Instant,
+    max_body: usize,
+) -> Result<HttpResponse, ProbeError> {
     let mut buf: Vec<u8> = Vec::with_capacity(4096);
     let mut tmp = [0u8; 4096];
     let mut header_end: Option<usize> = None;
@@ -366,7 +403,10 @@ fn read_http_response(conn: &mut Conn, deadline: Instant, max_body: usize) -> Re
                 }
             }
             Err(e) => {
-                if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) {
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) {
                     if header_end.is_some() && !buf.is_empty() {
                         break;
                     }
@@ -390,7 +430,9 @@ fn read_http_response(conn: &mut Conn, deadline: Instant, max_body: usize) -> Re
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
     let raw_body = &buf[end..];
-    let have_all = content_length.map(|cl| !chunked && buf.len() == end + cl).unwrap_or(false);
+    let have_all = content_length
+        .map(|cl| !chunked && buf.len() == end + cl)
+        .unwrap_or(false);
     let http11 = status_line.starts_with("HTTP/1.1");
     let server_close = header_value(&head, "connection")
         .map(|v| v.to_lowercase().contains("close"))
@@ -401,7 +443,11 @@ fn read_http_response(conn: &mut Conn, deadline: Instant, max_body: usize) -> Re
     } else {
         raw_body.to_vec()
     };
-    Ok(HttpResponse { status, body, reusable })
+    Ok(HttpResponse {
+        status,
+        body,
+        reusable,
+    })
 }
 
 fn hpack_int(out: &mut Vec<u8>, first: u8, prefix_bits: u8, value: usize) {
@@ -443,7 +489,12 @@ fn h2_frame(out: &mut Vec<u8>, typ: u8, flags: u8, stream: u32, payload: &[u8]) 
     out.extend_from_slice(payload);
 }
 
-fn h2_request_headers(method: &str, host: &str, path: &str, content_length: Option<usize>) -> Vec<u8> {
+fn h2_request_headers(
+    method: &str,
+    host: &str,
+    path: &str,
+    content_length: Option<usize>,
+) -> Vec<u8> {
     let mut h = Vec::new();
     // :method GET=2 / POST=3，:scheme https=7
     hpack_int(&mut h, 0x80, 7, if method == "POST" { 3 } else { 2 });
@@ -454,7 +505,12 @@ fn h2_request_headers(method: &str, host: &str, path: &str, content_length: Opti
     hpack_lit(&mut h, 0, "accept", "application/dns-message");
     if content_length.is_some() {
         hpack_lit(&mut h, 0, "content-type", "application/dns-message");
-        hpack_lit(&mut h, 0, "content-length", &content_length.unwrap_or(0).to_string());
+        hpack_lit(
+            &mut h,
+            0,
+            "content-length",
+            &content_length.unwrap_or(0).to_string(),
+        );
     }
     hpack_lit(&mut h, 0, "user-agent", USER_AGENT);
     h
@@ -463,7 +519,8 @@ fn h2_request_headers(method: &str, host: &str, path: &str, content_length: Opti
 fn read_h2_frame(conn: &mut Conn, deadline: Instant) -> Result<(u8, u8, u32, Vec<u8>), ProbeError> {
     let mut hdr = [0u8; 9];
     conn.set_deadline(deadline);
-    conn.read_exact(&mut hdr).map_err(|e| io_error_to_probe(&e, "读取 DoH 响应失败"))?;
+    conn.read_exact(&mut hdr)
+        .map_err(|e| io_error_to_probe(&e, "读取 DoH 响应失败"))?;
     let len = ((hdr[0] as usize) << 16) | ((hdr[1] as usize) << 8) | (hdr[2] as usize);
     if len > 2_000_000 {
         return Err(err("invalid", Some("HTTP/2 帧过大")));
@@ -471,13 +528,21 @@ fn read_h2_frame(conn: &mut Conn, deadline: Instant) -> Result<(u8, u8, u32, Vec
     let mut payload = vec![0u8; len];
     if len > 0 {
         conn.set_deadline(deadline);
-        conn.read_exact(&mut payload).map_err(|e| io_error_to_probe(&e, "读取 DoH 响应失败"))?;
+        conn.read_exact(&mut payload)
+            .map_err(|e| io_error_to_probe(&e, "读取 DoH 响应失败"))?;
     }
     let stream = u32::from_be_bytes([hdr[5] & 0x7f, hdr[6], hdr[7], hdr[8]]);
     Ok((hdr[3], hdr[4], stream, payload))
 }
 
-/// 最小化 HTTP/2 DoH 客户端（RFC 8484 GET/POST），用于只接受 HTTP/2 的节点（如 OneDNS）。
+/// 只接受 HTTP/2 的 DoH 节点。OneDNS 443 端口只提供 HTTP/2；
+/// Quad9 对 HTTP/1.1 请求返回 505 HTTP Version Not Supported。
+fn host_requires_http2(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host == "dns.quad9.net" || host.ends_with("onedns.net")
+}
+
+/// 最小化 HTTP/2 DoH 客户端（RFC 8484 GET/POST），用于只接受 HTTP/2 的节点（如 OneDNS、Quad9）。
 fn http2_exchange(
     ip: &str,
     host: &str,
@@ -485,12 +550,12 @@ fn http2_exchange(
     method: &str,
     body: Option<&[u8]>,
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
     max_body: usize,
 ) -> Result<(u16, Vec<u8>, f64), ProbeError> {
     let start = Instant::now();
     let deadline = start + Duration::from_secs_f64(timeout.max(0.2));
-    let mut conn = open_doh_conn(ip, host, 443, timeout, proxy, true)?;
+    let mut conn = open_doh_conn(ip, host, 443, timeout, route, true)?;
     let mut out = Vec::new();
     out.extend_from_slice(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
     h2_frame(&mut out, 4, 0, 0, &[]);
@@ -544,7 +609,11 @@ fn http2_exchange(
                     let data = if flags & 0x8 != 0 && !payload.is_empty() {
                         let pad = payload[0] as usize;
                         let end = payload.len().saturating_sub(pad);
-                        if end > 1 { &payload[1..end] } else { &[][..] }
+                        if end > 1 {
+                            &payload[1..end]
+                        } else {
+                            &[][..]
+                        }
                     } else {
                         &payload[..]
                     };
@@ -563,7 +632,11 @@ fn http2_exchange(
             _ => {}
         }
     }
-    let status = if got_headers && !resp_body.is_empty() { 200 } else { 0 };
+    let status = if got_headers && !resp_body.is_empty() {
+        200
+    } else {
+        0
+    };
     let latency_ms = round1(start.elapsed().as_secs_f64() * 1000.0);
     Ok((status, resp_body, latency_ms))
 }
@@ -574,18 +647,18 @@ fn http_get_exchange(
     path: &str,
     query_wire: &[u8],
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
     max_body: usize,
 ) -> Result<(u16, Vec<u8>, f64), ProbeError> {
     let token = b64url_nopad(query_wire);
     let path = if path.is_empty() { "/dns-query" } else { path };
-    if host.ends_with("onedns.net") {
+    if host_requires_http2(host) {
         let full_path = format!("{}?dns={}", path, token);
-        return http2_exchange(ip, host, &full_path, "GET", None, timeout, proxy, max_body);
+        return http2_exchange(ip, host, &full_path, "GET", None, timeout, route, max_body);
     }
     let start = Instant::now();
     let deadline = start + Duration::from_secs_f64(timeout.max(0.2));
-    let mut conn = open_doh_conn(ip, host, 443, timeout, proxy, false)?;
+    let mut conn = open_doh_conn(ip, host, 443, timeout, route, false)?;
     let request = format!(
         "GET {path}?dns={token} HTTP/1.1\r\nHost: {host}\r\nAccept: application/dns-message\r\nUser-Agent: {ua}\r\nConnection: close\r\n\r\n",
         path = path,
@@ -600,6 +673,39 @@ fn http_get_exchange(
     let resp = read_http_response(&mut conn, deadline, max_body)?;
     let latency_ms = round1(start.elapsed().as_secs_f64() * 1000.0);
     Ok((resp.status, resp.body, latency_ms))
+}
+
+/// 通过明确的代理路线读取一个 HTTPS 文本接口（例如 Cloudflare trace）。
+/// Direct 明确直连；Local 经本地 HTTP/SOCKS5 代理；Transparent 建连前后都确认 TUN 路由，
+/// 无法确认代理路径时失败，绝不静默直连。
+pub fn https_get_text_via_route(
+    ip: &str,
+    host: &str,
+    path: &str,
+    timeout: f64,
+    route: &ProxyRoute,
+) -> Result<String, ProbeError> {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs_f64(timeout.max(0.2));
+    let mut conn = open_doh_conn(ip, host, 443, timeout, route, false)?;
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: text/plain, */*\r\nUser-Agent: {}\r\nConnection: close\r\n\r\n",
+        if path.is_empty() { "/" } else { path },
+        host,
+        USER_AGENT
+    );
+    conn.set_deadline(deadline);
+    conn.write_all(req.as_bytes())
+        .and_then(|_| conn.flush())
+        .map_err(|e| io_error_to_probe(&e, "发送 HTTPS 探针请求失败"))?;
+    let resp = read_http_response(&mut conn, deadline, 64 * 1024)?;
+    if resp.status != 200 {
+        return Err(err(
+            "invalid",
+            Some(&format!("HTTPS 探针返回 HTTP {}", resp.status)),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&resp.body).to_string())
 }
 
 // ---------------------------------------------------------------- DoH 长连接复用
@@ -622,10 +728,14 @@ fn doh_pool() -> &'static parking_lot::Mutex<Vec<PooledDoh>> {
     POOL.get_or_init(|| parking_lot::Mutex::new(Vec::new()))
 }
 
-fn doh_pool_key(ip: &str, host: &str, proxy: Option<&ProxyEndpoint>) -> String {
-    match proxy {
-        None => format!("d|{}|{}", host, ip),
-        Some(p) => format!("p|{}|{}|{}|{}|{}|{}", host, ip, p.kind, p.host, p.port, p.username),
+fn doh_pool_key(ip: &str, host: &str, route: &ProxyRoute) -> String {
+    match route {
+        ProxyRoute::Direct => format!("d|{}|{}", host, ip),
+        ProxyRoute::Local(p) => format!(
+            "p|{}|{}|{}|{}|{}|{}",
+            host, ip, p.kind, p.host, p.port, p.username
+        ),
+        ProxyRoute::Transparent => format!("t|{}|{}", host, ip),
     }
 }
 
@@ -688,26 +798,53 @@ fn http_post_exchange(
     path: &str,
     wire: &[u8],
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
     max_body: usize,
 ) -> Result<(u16, Vec<u8>), ProbeError> {
     let path = if path.is_empty() { "/dns-query" } else { path };
-    if host.ends_with("onedns.net") {
-        let (status, body, _) = http2_exchange(ip, host, path, "POST", Some(wire), timeout, proxy, max_body)?;
+    if route.is_transparent() {
+        // 复用旧连接之前也先验证当前路由，TUN 断开后不能继续走旧连接或新直连。
+        proxy::ensure_transparent_route(ip)?;
+    }
+    if host_requires_http2(host) {
+        let (status, body, _) =
+            http2_exchange(ip, host, path, "POST", Some(wire), timeout, route, max_body)?;
         return Ok((status, body));
     }
-    let key = doh_pool_key(ip, host, proxy);
+    let total = timeout.max(0.2);
+    let deadline = Instant::now() + Duration::from_secs_f64(total);
+    let key = doh_pool_key(ip, host, route);
     if let Some(mut conn) = take_pooled(&key) {
-        if let Ok(resp) = post_on_conn(&mut conn, host, path, wire, timeout, max_body) {
-            if resp.reusable {
-                put_pooled(&key, conn);
+        // 复用连接可能已经被服务端/NAT 悄悄断开，给这段尝试设一个较短上限，
+        // 失败后还能在总预算内重新建连，而不是等两次完整超时。
+        let rem = deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64();
+        let pool_budget = rem.min((total * 0.4).max(0.25));
+        if pool_budget > 0.05 {
+            if let Ok(resp) = post_on_conn(&mut conn, host, path, wire, pool_budget, max_body) {
+                if resp.reusable {
+                    put_pooled(&key, conn);
+                }
+                return Ok((resp.status, resp.body));
             }
-            return Ok((resp.status, resp.body));
         }
         // 复用的连接可能已经被服务端关了，丢掉它，下面重新建一条再试
     }
-    let mut conn = open_doh_conn(ip, host, 443, timeout, proxy, false)?;
-    let resp = post_on_conn(&mut conn, host, path, wire, timeout, max_body)?;
+    let rem = deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64();
+    if rem <= 0.05 {
+        return Err(err("timeout", None));
+    }
+    let mut conn = open_doh_conn(ip, host, 443, rem, route, false)?;
+    let rem = deadline
+        .saturating_duration_since(Instant::now())
+        .as_secs_f64();
+    if rem <= 0.05 {
+        return Err(err("timeout", None));
+    }
+    let resp = post_on_conn(&mut conn, host, path, wire, rem, max_body)?;
     if resp.reusable {
         put_pooled(&key, conn);
     }
@@ -720,13 +857,14 @@ pub fn probe_once(
     host: &str,
     path: &str,
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
 ) -> Result<f64, ProbeError> {
     // 使用必然存在的真实域名：部分 DoH（如 DNSPod）对随机不存在的子域直接返回 NXDOMAIN(rcode=3)，
-// 会被误判为节点不可用；固定查询 example.com 可同时验证 TLS、HTTP 与真实解析链路。
+    // 会被误判为节点不可用；固定查询 example.com 可同时验证 TLS、HTTP 与真实解析链路。
     let name = "example.com";
     let (id, wire) = dns::build_dns_query(name, 1);
-    let (status, body, latency_ms) = http_get_exchange(ip, host, path, &wire, timeout, proxy, 8192)?;
+    let (status, body, latency_ms) =
+        http_get_exchange(ip, host, path, &wire, timeout, route, 8192)?;
     if status != 200 {
         return Err(err(&format!("http_{}", status), None));
     }
@@ -742,7 +880,7 @@ pub fn probe_once(
 }
 
 /// 测速单个服务商：优先节点做两次采样取最低值；失败时改用备用节点重试一次。
-pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEndpoint>) -> Value {
+pub fn probe_provider(provider: &Provider, timeout: f64, route: &ProxyRoute) -> Value {
     let checked_at = now_iso();
     let ips = provider.effective_probe_ips();
     let first_ip = ips.first().copied().unwrap_or("");
@@ -754,7 +892,13 @@ pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEnd
 
     for _ in 0..2 {
         attempts += 1;
-        match probe_once(first_ip, provider.probe_host, provider.probe_path, timeout, proxy) {
+        match probe_once(
+            first_ip,
+            provider.probe_host,
+            provider.probe_path,
+            timeout,
+            route,
+        ) {
             Ok(ms) => samples.push(ms),
             Err(e) => error_codes.push(e.code),
         }
@@ -763,7 +907,13 @@ pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEnd
     if !ok {
         if let Some(backup) = backup_ip {
             attempts += 1;
-            match probe_once(backup, provider.probe_host, provider.probe_path, timeout, proxy) {
+            match probe_once(
+                backup,
+                provider.probe_host,
+                provider.probe_path,
+                timeout,
+                route,
+            ) {
                 Ok(ms) => {
                     samples.push(ms);
                     used_ip = backup.to_string();
@@ -773,6 +923,7 @@ pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEnd
             }
         }
     }
+    let via_proxy = route.is_local();
     if ok {
         let best = samples.iter().cloned().fold(f64::INFINITY, f64::min);
         json!({
@@ -785,14 +936,21 @@ pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEnd
             "attempts": attempts,
             "ip": used_ip,
             "checked_at": checked_at,
-            "via_proxy": proxy.is_some(),
+            "via_proxy": via_proxy,
+            "route": route.name(),
+            "transparent": route.is_transparent(),
         })
     } else {
         let code = error_codes
             .iter()
             .find(|c| *c != "timeout")
             .cloned()
-            .unwrap_or_else(|| error_codes.first().cloned().unwrap_or_else(|| "network".into()));
+            .unwrap_or_else(|| {
+                error_codes
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "network".into())
+            });
         let pe = err(&code, None);
         json!({
             "ok": false,
@@ -804,12 +962,14 @@ pub fn probe_provider(provider: &Provider, timeout: f64, proxy: Option<&ProxyEnd
             "attempts": attempts,
             "ip": used_ip,
             "checked_at": checked_at,
-            "via_proxy": proxy.is_some(),
+            "via_proxy": via_proxy,
+            "route": route.name(),
+            "transparent": route.is_transparent(),
         })
     }
 }
 
-fn failed_result(code: &str, checked_at: &str, proxy: bool) -> Value {
+fn failed_result(code: &str, checked_at: &str, route: &ProxyRoute) -> Value {
     let pe = err(code, None);
     json!({
         "ok": false,
@@ -821,24 +981,37 @@ fn failed_result(code: &str, checked_at: &str, proxy: bool) -> Value {
         "attempts": 0,
         "ip": Value::Null,
         "checked_at": checked_at,
-        "via_proxy": proxy,
+        "via_proxy": route.is_local(),
+        "route": route.name(),
+        "transparent": route.is_transparent(),
     })
 }
 
 /// 并发测试全部服务商，返回 {provider_id: result}。
-pub fn probe_all(providers: &[&'static Provider], timeout: f64, proxy: Option<ProxyEndpoint>) -> Map<String, Value> {
+pub fn probe_all(
+    providers: &[&'static Provider],
+    timeout: f64,
+    route: ProxyRoute,
+) -> Map<String, Value> {
     let checked_at = now_iso();
-    let proxy = proxy.map(Arc::new);
+    let route = Arc::new(route);
     let mut handles = Vec::new();
     for p in providers.iter().copied() {
-        let proxy = proxy.clone();
+        // 国内服务商测速走直连：否则本地代理节点故障时，连 AliDNS/DNSPod 也会被报成
+        // TLS 超时，看起来像所有 DNS 都挂了，无法判断到底是节点问题还是代理问题。
+        // 透明代理模式下也一样：国内服务商明确使用 Direct，不走境外 TUN 路径。
+        let route = if p.region == "cn" {
+            Arc::new(ProxyRoute::Direct)
+        } else {
+            route.clone()
+        };
         let pid = p.id;
         let checked_at_thread = checked_at.clone();
         handles.push(std::thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                probe_provider(p, timeout, proxy.as_deref())
+                probe_provider(p, timeout, route.as_ref())
             }))
-            .unwrap_or_else(|_| failed_result("network", &checked_at_thread, proxy.is_some()));
+            .unwrap_or_else(|_| failed_result("network", &checked_at_thread, route.as_ref()));
             (pid.to_string(), result)
         }));
     }
@@ -852,29 +1025,56 @@ pub fn probe_all(providers: &[&'static Provider], timeout: f64, proxy: Option<Pr
 }
 
 /// 按测速结果排序：可用节点按延迟升序，不可用节点排在最后并保持默认顺序。
-pub fn rank_provider_ids(providers: &[&'static Provider], results: &Map<String, Value>) -> Vec<String> {
+pub fn rank_provider_ids(
+    providers: &[&'static Provider],
+    results: &Map<String, Value>,
+) -> Vec<String> {
     let is_ok = |p: &&'static Provider| -> bool {
         results
             .get(p.id)
-            .map(|r| r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) && r.get("latency_ms").and_then(|v| v.as_f64()).is_some())
+            .map(|r| {
+                r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false)
+                    && r.get("latency_ms").and_then(|v| v.as_f64()).is_some()
+            })
             .unwrap_or(false)
     };
     let mut ok: Vec<&'static Provider> = providers.iter().cloned().filter(is_ok).collect();
     ok.sort_by(|a, b| {
-        let la = results.get(a.id).and_then(|r| r.get("latency_ms")).and_then(|v| v.as_f64()).unwrap_or(f64::INFINITY);
-        let lb = results.get(b.id).and_then(|r| r.get("latency_ms")).and_then(|v| v.as_f64()).unwrap_or(f64::INFINITY);
-        la.partial_cmp(&lb).unwrap_or(std::cmp::Ordering::Equal).then(a.order.cmp(&b.order))
+        let la = results
+            .get(a.id)
+            .and_then(|r| r.get("latency_ms"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::INFINITY);
+        let lb = results
+            .get(b.id)
+            .and_then(|r| r.get("latency_ms"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(f64::INFINITY);
+        la.partial_cmp(&lb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.order.cmp(&b.order))
     });
-    let mut failed: Vec<&'static Provider> = providers.iter().cloned().filter(|p| !is_ok(p)).collect();
+    let mut failed: Vec<&'static Provider> =
+        providers.iter().cloned().filter(|p| !is_ok(p)).collect();
     failed.sort_by_key(|p| p.order);
-    ok.iter().map(|p| p.id.to_string()).chain(failed.iter().map(|p| p.id.to_string())).collect()
+    ok.iter()
+        .map(|p| p.id.to_string())
+        .chain(failed.iter().map(|p| p.id.to_string()))
+        .collect()
 }
 
-pub fn fastest_available(providers: &[&'static Provider], results: &Map<String, Value>) -> Option<&'static Provider> {
+pub fn fastest_available(
+    providers: &[&'static Provider],
+    results: &Map<String, Value>,
+) -> Option<&'static Provider> {
     let ids = rank_provider_ids(providers, results);
     for id in ids {
         if let Some(p) = providers.iter().find(|p| p.id == id) {
-            let ok = results.get(&id).and_then(|r| r.get("ok")).and_then(|v| v.as_bool()).unwrap_or(false);
+            let ok = results
+                .get(&id)
+                .and_then(|r| r.get("ok"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             if ok {
                 return Some(p);
             }
@@ -890,10 +1090,10 @@ pub fn doh_lookup_a(
     path: &str,
     name: &str,
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
 ) -> Result<Vec<String>, ProbeError> {
     let (id, wire) = dns::build_dns_query(name, 1);
-    let (status, body, _latency) = http_get_exchange(ip, host, path, &wire, timeout, proxy, 4096)?;
+    let (status, body, _latency) = http_get_exchange(ip, host, path, &wire, timeout, route, 4096)?;
     if status != 200 {
         return Err(err(&format!("http_{}", status), None));
     }
@@ -913,11 +1113,36 @@ pub fn doh_post_any(
     provider: &Provider,
     wire: &[u8],
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
 ) -> Result<Vec<u8>, ProbeError> {
-    let mut last_err = err("network", None);
-    for ip in provider.effective_probe_ips() {
-        match http_post_exchange(ip, provider.probe_host, provider.probe_path, wire, timeout, proxy, 8192) {
+    let mut last_err = err("timeout", None);
+    let ips = provider.effective_probe_ips();
+    if ips.is_empty() {
+        return Err(err("network", Some("没有可用的 DoH 节点地址")));
+    }
+    let timeout = timeout.max(0.2);
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout);
+    for (idx, ip) in ips.iter().enumerate() {
+        // 整体只给一个 timeout 预算，多个备用 IP 平分剩余时间，避免一个节点故障时
+        // 单次解析被串行重试拖到十几秒甚至几十秒。
+        let rem = deadline
+            .saturating_duration_since(Instant::now())
+            .as_secs_f64();
+        if rem <= 0.05 {
+            last_err = err("timeout", None);
+            break;
+        }
+        let left = (ips.len() - idx) as f64;
+        let slice = (rem / left).max(0.35).min(timeout);
+        match http_post_exchange(
+            ip,
+            provider.probe_host,
+            provider.probe_path,
+            wire,
+            slice,
+            route,
+            8192,
+        ) {
             Ok((status, body)) => {
                 if status != 200 {
                     last_err = err(&format!("http_{}", status), None);
@@ -941,9 +1166,9 @@ pub fn doh_post_single(
     path: &str,
     wire: &[u8],
     timeout: f64,
-    proxy: Option<&ProxyEndpoint>,
+    route: &ProxyRoute,
 ) -> Result<Vec<u8>, ProbeError> {
-    let (status, body) = http_post_exchange(ip, host, path, wire, timeout, proxy, 8192)?;
+    let (status, body) = http_post_exchange(ip, host, path, wire, timeout, route, 8192)?;
     if status != 200 {
         return Err(err(&format!("http_{}", status), None));
     }
@@ -952,4 +1177,75 @@ pub fn doh_post_single(
 
 pub fn round_latency(v: f64) -> f64 {
     round1(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    fn capture_connect_first_line(target_host: &str) -> String {
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_string());
+                let _ = stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let ep = proxy::ProxyEndpoint {
+            kind: "http".into(),
+            host: "127.0.0.1".into(),
+            port,
+            username: String::new(),
+            password: None,
+        };
+        let route = ProxyRoute::Local(ep);
+        let res = open_doh_conn(target_host, "dns.google", 443, 1.5, &route, false);
+        assert!(res.is_err(), "模拟代理返回 502 时连接必须失败");
+        let req = rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("代理应收到 CONNECT 请求");
+        handle.join().ok();
+        req.lines().next().unwrap_or("").to_string()
+    }
+
+    #[test]
+    fn local_proxy_uses_verified_target_ip_instead_of_hostname() {
+        let first = capture_connect_first_line("8.8.8.8");
+        assert!(
+            first.contains("CONNECT 8.8.8.8:443"),
+            "应把选定的 DoH 节点 IP 交给本地代理，实际请求：{}",
+            first
+        );
+        assert!(
+            !first.contains("dns.google"),
+            "不应把主机名交回本地代理重新解析，实际请求：{}",
+            first
+        );
+    }
+
+    #[test]
+    fn local_http_proxy_formats_ipv6_target_authority() {
+        let first = capture_connect_first_line("2001:4860:4860::8888");
+        assert!(
+            first.contains("CONNECT [2001:4860:4860::8888]:443"),
+            "IPv6 目标应使用方括号格式，实际请求：{}",
+            first
+        );
+    }
+
+    #[test]
+    fn http2_required_hosts_include_quad9_and_onedns() {
+        assert!(host_requires_http2("dns.quad9.net"));
+        assert!(host_requires_http2("DNS.Quad9.net."));
+        assert!(host_requires_http2("doh-pure.onedns.net"));
+        assert!(!host_requires_http2("dns.google"));
+        assert!(!host_requires_http2("cloudflare-dns.com"));
+    }
 }

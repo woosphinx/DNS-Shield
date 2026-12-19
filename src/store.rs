@@ -34,6 +34,8 @@ pub struct PersistentState {
     pub proxy: ProxyConfig,
     pub local_proxy: Option<Value>,
     pub diagnose: Option<Value>,
+    /// 升级重启期间置为 true：旧进程退出时保留 DNS 配置，由新进程接管；看门狗不会把这次退出当成崩溃。
+    pub restarting: bool,
 }
 
 impl Default for PersistentState {
@@ -55,6 +57,7 @@ impl Default for PersistentState {
             proxy: ProxyConfig::default(),
             local_proxy: None,
             diagnose: None,
+            restarting: false,
         }
     }
 }
@@ -116,7 +119,9 @@ impl Store {
 
     pub fn save(&self) -> Result<(), String> {
         let text = serde_json::to_string_pretty(&self.state).map_err(|e| e.to_string())?;
-        let tmp = self.dir.join(format!("state.json.tmp-{}", std::process::id()));
+        let tmp = self
+            .dir
+            .join(format!("state.json.tmp-{}", std::process::id()));
         std::fs::write(&tmp, text.as_bytes()).map_err(|e| format!("保存状态失败：{}", e))?;
         std::fs::rename(&tmp, &self.path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -128,7 +133,10 @@ impl Store {
 /// 把 JSON 对象里的某个字段读成字符串数组。
 pub fn json_string_list(v: Option<&Value>) -> Vec<String> {
     match v {
-        Some(Value::Array(items)) => items.iter().filter_map(|i| i.as_str().map(|s| s.to_string())).collect(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|i| i.as_str().map(|s| s.to_string()))
+            .collect(),
         Some(Value::String(s)) => vec![s.clone()],
         _ => Vec::new(),
     }

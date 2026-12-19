@@ -27,7 +27,9 @@ fn main() {
 
 /// 解码 base64 文本文件到 `out_dir/name`。
 fn decode_b64_file(src: &Path, dst: &Path) {
-    let Ok(text) = std::fs::read_to_string(src) else { return };
+    let Ok(text) = std::fs::read_to_string(src) else {
+        return;
+    };
     let mut out = Vec::with_capacity(text.len() * 3 / 4 + 4);
     let mut buf: u32 = 0;
     let mut bits: u32 = 0;
@@ -87,7 +89,9 @@ fn copy_webview2_loader(out_dir: &str) {
         let profile = std::env::var("USERPROFILE").unwrap_or_default();
         format!("{}\\", profile) + ".cargo"
     });
-    let src_root = std::path::Path::new(&cargo_home).join("registry").join("src");
+    let src_root = std::path::Path::new(&cargo_home)
+        .join("registry")
+        .join("src");
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86") => "x86",
         Ok("aarch64") => "arm64",

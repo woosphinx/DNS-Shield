@@ -38,8 +38,14 @@ fn status_summary(state: &Value) -> String {
     let status = state.get("status").cloned().unwrap_or(Value::Null);
     let active = status.get("active_provider").and_then(|v| v.as_str());
     let mode = status.get("mode").and_then(|v| v.as_str()).unwrap_or("");
-    let leak_protected = status.get("leak_protected").and_then(|v| v.as_bool()).unwrap_or(false);
-    let encrypted = status.get("encrypted").and_then(|v| v.as_bool()).unwrap_or(false);
+    let leak_protected = status
+        .get("leak_protected")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let encrypted = status
+        .get("encrypted")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     match active {
         Some(pid) => {
             let name = provider_name(state, pid);
@@ -59,14 +65,30 @@ fn status_summary(state: &Value) -> String {
 
 fn build_menu(state: &Value) -> Menu {
     let status = state.get("status").cloned().unwrap_or(Value::Null);
-    let active_id = status.get("active_provider").and_then(|v| v.as_str()).unwrap_or("");
-    let managed = state.get("managed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let active_id = status
+        .get("active_provider")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let managed = state
+        .get("managed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let menu = Menu::new();
 
-    let _ = menu.append(&MenuItem::with_id("__status", format!("当前：{}", status_summary(state)), false, None));
+    let _ = menu.append(&MenuItem::with_id(
+        "__status",
+        format!("当前：{}", status_summary(state)),
+        false,
+        None,
+    ));
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&MenuItem::with_id("open", "打开主界面", true, None));
-    let _ = menu.append(&MenuItem::with_id("auto_best", "测速并自动选最快", true, None));
+    let _ = menu.append(&MenuItem::with_id(
+        "auto_best",
+        "测速并自动选最快",
+        true,
+        None,
+    ));
     let _ = menu.append(&MenuItem::with_id("leakcheck", "DNS 泄露检测", true, None));
     let _ = menu.append(&PredefinedMenuItem::separator());
 
@@ -81,7 +103,10 @@ fn build_menu(state: &Value) -> Menu {
             None,
         ));
     }
-    let cn_refs: Vec<&dyn tray_icon::menu::IsMenuItem> = cn_items.iter().map(|i| i as &dyn tray_icon::menu::IsMenuItem).collect();
+    let cn_refs: Vec<&dyn tray_icon::menu::IsMenuItem> = cn_items
+        .iter()
+        .map(|i| i as &dyn tray_icon::menu::IsMenuItem)
+        .collect();
     if let Ok(sub) = Submenu::with_items("国内 DNS（中国大陆）", true, &cn_refs) {
         let _ = menu.append(&sub);
     }
@@ -96,16 +121,34 @@ fn build_menu(state: &Value) -> Menu {
             None,
         ));
     }
-    let intl_refs: Vec<&dyn tray_icon::menu::IsMenuItem> = intl_items.iter().map(|i| i as &dyn tray_icon::menu::IsMenuItem).collect();
+    let intl_refs: Vec<&dyn tray_icon::menu::IsMenuItem> = intl_items
+        .iter()
+        .map(|i| i as &dyn tray_icon::menu::IsMenuItem)
+        .collect();
     if let Ok(sub) = Submenu::with_items("国外 DNS（海外）", true, &intl_refs) {
         let _ = menu.append(&sub);
     }
 
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id("restore", "恢复原来的 DNS", managed, None));
-    let _ = menu.append(&MenuItem::with_id("reset", "改回自动获取 (DHCP)", true, None));
+    let _ = menu.append(&MenuItem::with_id(
+        "restore",
+        "恢复原来的 DNS",
+        managed,
+        None,
+    ));
+    let _ = menu.append(&MenuItem::with_id(
+        "reset",
+        "改回自动获取 (DHCP)",
+        true,
+        None,
+    ));
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&MenuItem::with_id("__version", format!("DNS Shield v{}", crate::VERSION), false, None));
+    let _ = menu.append(&MenuItem::with_id(
+        "__version",
+        format!("DNS Shield v{}", crate::VERSION),
+        false,
+        None,
+    ));
     let _ = menu.append(&MenuItem::with_id("quit", "退出", true, None));
     menu
 }
@@ -132,7 +175,9 @@ fn find_tray_icon_window() -> Option<windows::Win32::Foundation::HWND> {
     use windows::core::BOOL;
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId,
+    };
 
     struct Search {
         pid: u32,
@@ -155,7 +200,10 @@ fn find_tray_icon_window() -> Option<windows::Win32::Foundation::HWND> {
         }
         BOOL(1)
     }
-    let mut search = Search { pid: unsafe { GetCurrentProcessId() }, found: HWND(std::ptr::null_mut()) };
+    let mut search = Search {
+        pid: unsafe { GetCurrentProcessId() },
+        found: HWND(std::ptr::null_mut()),
+    };
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM(&mut search as *mut Search as isize));
     }
@@ -170,7 +218,8 @@ fn notify_tray(title: &str, body: &str, level: NotifyLevel) -> bool {
     #[cfg(windows)]
     {
         use windows::Win32::UI::Shell::{
-            Shell_NotifyIconW, NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW,
+            Shell_NotifyIconW, NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_MODIFY,
+            NOTIFYICONDATAW,
         };
         let Some(hwnd) = find_tray_icon_window() else {
             return false;
@@ -250,8 +299,14 @@ fn trim_msg(s: &str, max_chars: usize) -> String {
 
 fn json_status_flags(state: Option<&Value>) -> (bool, bool) {
     let status = state.and_then(|s| s.get("status"));
-    let encrypted = status.and_then(|s| s.get("encrypted")).and_then(|v| v.as_bool()).unwrap_or(false);
-    let leak_protected = status.and_then(|s| s.get("leak_protected")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let encrypted = status
+        .and_then(|s| s.get("encrypted"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let leak_protected = status
+        .and_then(|s| s.get("leak_protected"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     (encrypted, leak_protected)
 }
 
@@ -263,10 +318,18 @@ fn apply_result_notice(res: &Value, provider_name: &str) -> (String, String, Not
             .or_else(|| res.get("message"))
             .and_then(|v| v.as_str())
             .unwrap_or("原因不明");
-        return ("切换没成功".to_string(), trim_msg(err, 160), NotifyLevel::Error);
+        return (
+            "切换没成功".to_string(),
+            trim_msg(err, 160),
+            NotifyLevel::Error,
+        );
     }
     let (encrypted, leak_protected) = json_status_flags(res.get("state"));
-    let warnings = res.get("warnings").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    let warnings = res
+        .get("warnings")
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
     if leak_protected {
         let mut body = format!("{} · 强制加密，加密 DNS 已经生效", provider_name);
         if warnings > 0 {
@@ -282,17 +345,27 @@ fn apply_result_notice(res: &Value, provider_name: &str) -> (String, String, Not
     } else {
         (
             "切好了，但还没确认加密生效".to_string(),
-            format!("{} 已经写进系统 DNS，但还没确认加密查询生效，请打开主界面看看。", provider_name),
+            format!(
+                "{} 已经写进系统 DNS，但还没确认加密查询生效，请打开主界面看看。",
+                provider_name
+            ),
             NotifyLevel::Warn,
         )
     }
 }
 
-pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidden: bool) -> Result<(), String> {
+pub fn run_desktop(
+    core: Arc<Core>,
+    url: String,
+    tray_enabled: bool,
+    start_hidden: bool,
+) -> Result<(), String> {
     // 任务栏图标分组使用应用自定义 AppUserModelID
     #[cfg(windows)]
     unsafe {
-        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("DnsShield.Desktop.1"));
+        let _ = windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(
+            windows::core::w!("DnsShield.Desktop.1"),
+        );
     }
 
     let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
@@ -345,7 +418,7 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
         .map_err(|e| format!("创建窗口失败：{}", e))?;
 
     // WebView2 的运行时缓存（约 30MB）默认会建在 exe 旁边，每个版本的目录各存一份。
-// 统一放到数据目录下的 webview2 里，多个版本共用一份，exe 所在目录也保持干净。
+    // 统一放到数据目录下的 webview2 里，多个版本共用一份，exe 所在目录也保持干净。
     let mut web_context = WebContext::new(Some(core.data_dir.join("webview2")));
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(&url)
@@ -374,7 +447,12 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
         match builder.build() {
             Ok(t) => tray = Some(t),
             Err(e) => {
-                crate::logging::log_line(&core.log_file, "WARN", "tray", &format!("创建托盘图标失败：{}", e));
+                crate::logging::log_line(
+                    &core.log_file,
+                    "WARN",
+                    "tray",
+                    &format!("创建托盘图标失败：{}", e),
+                );
             }
         }
     }
@@ -412,8 +490,12 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                     #[cfg(windows)]
                     unsafe {
                         use tao::platform::windows::WindowExtWindows;
-                        use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_SHOW};
-                        let hwnd = windows::Win32::Foundation::HWND(window.hwnd() as *mut core::ffi::c_void);
+                        use windows::Win32::UI::WindowsAndMessaging::{
+                            SetForegroundWindow, ShowWindow, SW_SHOW,
+                        };
+                        let hwnd = windows::Win32::Foundation::HWND(
+                            window.hwnd() as *mut core::ffi::c_void
+                        );
                         let _ = ShowWindow(hwnd, SW_SHOW);
                         let _ = SetForegroundWindow(hwnd);
                     }
@@ -423,7 +505,8 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                     if let Some(t) = tray.as_ref() {
                         let st = core_for_loop.get_public_state();
                         t.set_menu(Some(Box::new(build_menu(&st))));
-                        let _ = t.set_tooltip(Some(format!("DNS Shield · {}", status_summary(&st))));
+                        let _ =
+                            t.set_tooltip(Some(format!("DNS Shield · {}", status_summary(&st))));
                     }
                 }
                 UserEvent::Menu(id) => {
@@ -438,8 +521,9 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                 use windows::Win32::UI::WindowsAndMessaging::{
                                     SetForegroundWindow, ShowWindow, SW_SHOW,
                                 };
-                                let hwnd =
-                                    windows::Win32::Foundation::HWND(window.hwnd() as *mut core::ffi::c_void);
+                                let hwnd = windows::Win32::Foundation::HWND(
+                                    window.hwnd() as *mut core::ffi::c_void
+                                );
                                 let _ = ShowWindow(hwnd, SW_SHOW);
                                 let _ = SetForegroundWindow(hwnd);
                             }
@@ -458,7 +542,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                             let _ = tray_op_start(
                                 "正在测速",
                                 "正在测各个 DNS 的延迟，顺便挑出最快的那个…",
-                                Some(("正在验证", "正在切换到最快的 DNS，并确认加密查询能用…".to_string(), 1500)),
+                                Some((
+                                    "正在验证",
+                                    "正在切换到最快的 DNS，并确认加密查询能用…".to_string(),
+                                    1500,
+                                )),
                             );
                             std::thread::spawn(move || {
                                 let res = core.auto_best();
@@ -483,7 +571,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                         .get("error")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("测速或切换没成功");
-                                    tray_op_finish("测速或切换没成功", &trim_msg(err, 160), NotifyLevel::Error);
+                                    tray_op_finish(
+                                        "测速或切换没成功",
+                                        &trim_msg(err, 160),
+                                        NotifyLevel::Error,
+                                    );
                                 }
                                 crate::logging::log_line(
                                     &core.log_file,
@@ -503,7 +595,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                             let _ = tray_op_start(
                                 "正在检测",
                                 "正在检查 DNS 有没有泄露…",
-                                Some(("正在验证", "正在核对 DNS 出口、实际连接和系统设置…".to_string(), 1500)),
+                                Some((
+                                    "正在验证",
+                                    "正在核对 DNS 出口、实际连接和系统设置…".to_string(),
+                                    1500,
+                                )),
                             );
                             std::thread::spawn(move || {
                                 let res = core.run_leak_check(true);
@@ -538,7 +634,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                         .get("error")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("检测没跑完");
-                                    tray_op_finish("检测没跑完", &trim_msg(err, 160), NotifyLevel::Error);
+                                    tray_op_finish(
+                                        "检测没跑完",
+                                        &trim_msg(err, 160),
+                                        NotifyLevel::Error,
+                                    );
                                 }
                             });
                         }
@@ -546,7 +646,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                             let _ = tray_op_start(
                                 "正在恢复",
                                 "正在把 DNS 改回原来的样子…",
-                                Some(("正在验证", "正在确认系统 DNS 是不是真的恢复好了…".to_string(), 1200)),
+                                Some((
+                                    "正在验证",
+                                    "正在确认系统 DNS 是不是真的恢复好了…".to_string(),
+                                    1200,
+                                )),
                             );
                             std::thread::spawn(move || {
                                 let res = core.restore();
@@ -562,7 +666,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                         .get("error")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("恢复没成功");
-                                    tray_op_finish("恢复没成功", &trim_msg(err, 160), NotifyLevel::Error);
+                                    tray_op_finish(
+                                        "恢复没成功",
+                                        &trim_msg(err, 160),
+                                        NotifyLevel::Error,
+                                    );
                                 }
                             });
                         }
@@ -570,7 +678,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                             let _ = tray_op_start(
                                 "正在修改",
                                 "正在把 DNS 改成自动获取…",
-                                Some(("正在验证", "正在确认是不是已经改成自动获取了…".to_string(), 1200)),
+                                Some((
+                                    "正在验证",
+                                    "正在确认是不是已经改成自动获取了…".to_string(),
+                                    1200,
+                                )),
                             );
                             std::thread::spawn(move || {
                                 let res = core.reset_auto();
@@ -586,7 +698,11 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                         .get("error")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or("没有改成自动获取");
-                                    tray_op_finish("没有改成自动获取", &trim_msg(err, 160), NotifyLevel::Error);
+                                    tray_op_finish(
+                                        "没有改成自动获取",
+                                        &trim_msg(err, 160),
+                                        NotifyLevel::Error,
+                                    );
                                 }
                             });
                         }
@@ -608,7 +724,8 @@ pub fn run_desktop(core: Arc<Core>, url: String, tray_enabled: bool, start_hidde
                                 let name_for_thread = provider_name.clone();
                                 std::thread::spawn(move || {
                                     let res = core.apply_provider(&pid);
-                                    let (title, body, level) = apply_result_notice(&res, &name_for_thread);
+                                    let (title, body, level) =
+                                        apply_result_notice(&res, &name_for_thread);
                                     tray_op_finish(&title, &body, level);
                                     crate::logging::log_line(
                                         &core.log_file,
@@ -641,10 +758,17 @@ mod tray_notify_tests {
     #[test]
     fn tray_balloon_can_be_sent() {
         let icon = tray_icon_32().expect("icon");
-        let _tray = TrayIconBuilder::new().with_icon(icon).build().expect("tray icon");
+        let _tray = TrayIconBuilder::new()
+            .with_icon(icon)
+            .build()
+            .expect("tray icon");
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(find_tray_icon_window().is_some(), "应能找到本进程托盘窗口");
-        assert!(notify_tray("托盘提示测试", "系统气泡通知通道可用", NotifyLevel::Info));
+        assert!(notify_tray(
+            "托盘提示测试",
+            "系统气泡通知通道可用",
+            NotifyLevel::Info
+        ));
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
 }

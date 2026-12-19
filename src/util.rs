@@ -133,7 +133,12 @@ pub fn human_time(iso: Option<&str>) -> String {
     );
     let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
     if local.date() == now.date() {
-        format!("{:02}:{:02}:{:02}", local.hour(), local.minute(), local.second())
+        format!(
+            "{:02}:{:02}:{:02}",
+            local.hour(),
+            local.minute(),
+            local.second()
+        )
     } else {
         format!(
             "{:02}-{:02} {:02}:{:02}",

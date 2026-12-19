@@ -388,5 +388,7 @@ pub fn iter_provider_servers(provider: &Provider) -> Vec<(&'static str, &'static
 
 /// 在全部服务商中查找某个 IP 属于哪个服务商（用于内置模板清理）。
 pub fn provider_by_server_ip(ip: &str) -> Option<&'static Provider> {
-    PROVIDERS.iter().find(|p| p.all_servers().iter().any(|s| *s == ip))
+    PROVIDERS
+        .iter()
+        .find(|p| p.all_servers().iter().any(|s| *s == ip))
 }

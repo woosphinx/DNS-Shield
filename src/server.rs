@@ -54,7 +54,10 @@ struct Request {
 impl Request {
     fn header(&self, name: &str) -> Option<&str> {
         let lname = name.to_lowercase();
-        self.headers.iter().find(|(k, _)| *k == lname).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| *k == lname)
+            .map(|(_, v)| v.as_str())
     }
     fn json_body(&self) -> Value {
         if self.body.is_empty() {
@@ -96,7 +99,11 @@ pub fn start(core: Arc<Core>, on_quit: Callback) -> Result<ServerHandle, String>
 }
 
 /// 启动本地控制台服务；`preferred_port` 为 `Some(port)` 时只绑定该端口（对应命令行 `--port`）。
-pub fn start_on(core: Arc<Core>, on_quit: Callback, preferred_port: Option<u16>) -> Result<ServerHandle, String> {
+pub fn start_on(
+    core: Arc<Core>,
+    on_quit: Callback,
+    preferred_port: Option<u16>,
+) -> Result<ServerHandle, String> {
     let mut listener_opt: Option<(TcpListener, u16)> = None;
     let mut last_err = String::new();
     if let Some(port) = preferred_port {
@@ -180,7 +187,11 @@ fn handle_connection(ctx: Arc<ServerCtx>, mut stream: TcpStream) {
                     break;
                 }
                 if buf.len() > 64 * 1024 {
-                    send_json(&mut stream, 431, &json!({"ok": false, "error": "请求头过大"}));
+                    send_json(
+                        &mut stream,
+                        431,
+                        &json!({"ok": false, "error": "请求头过大"}),
+                    );
                     return;
                 }
             }
@@ -209,7 +220,11 @@ fn handle_connection(ctx: Arc<ServerCtx>, mut stream: TcpStream) {
         .and_then(|(_, v)| v.trim().parse().ok())
         .unwrap_or(0);
     if content_length > 256 * 1024 {
-        send_json(&mut stream, 413, &json!({"ok": false, "error": "请求体过大"}));
+        send_json(
+            &mut stream,
+            413,
+            &json!({"ok": false, "error": "请求体过大"}),
+        );
         return;
     }
     let mut body = buf[header_end + 4..].to_vec();
@@ -231,10 +246,22 @@ fn handle_connection(ctx: Arc<ServerCtx>, mut stream: TcpStream) {
         body,
     };
     let (status, content_type, resp_body, extra_cookie) = route(&ctx, &req);
-    send_response(&mut stream, status, &content_type, &resp_body, extra_cookie.as_deref());
+    send_response(
+        &mut stream,
+        status,
+        &content_type,
+        &resp_body,
+        extra_cookie.as_deref(),
+    );
 }
 
-fn send_response(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8], cookie: Option<&str>) {
+fn send_response(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+    cookie: Option<&str>,
+) {
     let reason = match status {
         200 => "OK",
         204 => "No Content",
@@ -266,7 +293,13 @@ fn send_response(stream: &mut TcpStream, status: u16, content_type: &str, body: 
 
 fn send_json(stream: &mut TcpStream, status: u16, value: &Value) {
     let text = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
-    send_response(stream, status, "application/json; charset=utf-8", &text, None);
+    send_response(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        &text,
+        None,
+    );
 }
 
 fn json_bytes(value: &Value) -> Vec<u8> {
@@ -274,18 +307,29 @@ fn json_bytes(value: &Value) -> Vec<u8> {
 }
 
 fn is_valid_host(ctx: &ServerCtx, req: &Request) -> bool {
-    let Some(host) = req.header("host") else { return true };
+    let Some(host) = req.header("host") else {
+        return true;
+    };
     let h = host.trim().to_lowercase();
     let ports = [ctx.port.to_string()];
     let allowed: Vec<String> = ports
         .iter()
-        .flat_map(|p| vec![format!("127.0.0.1:{}", p), format!("localhost:{}", p), "127.0.0.1".to_string(), "localhost".to_string()])
+        .flat_map(|p| {
+            vec![
+                format!("127.0.0.1:{}", p),
+                format!("localhost:{}", p),
+                "127.0.0.1".to_string(),
+                "localhost".to_string(),
+            ]
+        })
         .collect();
     allowed.contains(&h)
 }
 
 fn is_same_origin(ctx: &ServerCtx, req: &Request) -> bool {
-    let Some(origin) = req.header("origin") else { return true };
+    let Some(origin) = req.header("origin") else {
+        return true;
+    };
     let o = origin.trim().to_lowercase();
     o == format!("http://127.0.0.1:{}", ctx.port) || o == format!("http://localhost:{}", ctx.port)
 }
@@ -310,14 +354,21 @@ fn token_from_request(ctx: &ServerCtx, req: &Request) -> Option<String> {
 fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String>) {
     let json_ct = "application/json; charset=utf-8".to_string();
     if !is_valid_host(ctx, req) {
-        return (403, json_ct, json_bytes(&json!({"ok": false, "error": "非法 Host 请求"})), None);
+        return (
+            403,
+            json_ct,
+            json_bytes(&json!({"ok": false, "error": "非法 Host 请求"})),
+            None,
+        );
     }
 
     // 静态资源与首页
     if req.method == "GET" || req.method == "HEAD" {
         match req.path.as_str() {
             "/" | "/index.html" => {
-                let token_ok = token_from_request(ctx, req).map(|t| t == ctx.token).unwrap_or(false);
+                let token_ok = token_from_request(ctx, req)
+                    .map(|t| t == ctx.token)
+                    .unwrap_or(false);
                 if !token_ok {
                     return (
                         401,
@@ -326,15 +377,36 @@ fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String
                         None,
                     );
                 }
-                let cookie = format!("dnsshield_token={}; Path=/; HttpOnly; SameSite=Strict", ctx.token);
-                let body = if req.method == "HEAD" { Vec::new() } else { INDEX_HTML.to_vec() };
-                return (200, "text/html; charset=utf-8".to_string(), body, Some(cookie));
+                let cookie = format!(
+                    "dnsshield_token={}; Path=/; HttpOnly; SameSite=Strict",
+                    ctx.token
+                );
+                let body = if req.method == "HEAD" {
+                    Vec::new()
+                } else {
+                    INDEX_HTML.to_vec()
+                };
+                return (
+                    200,
+                    "text/html; charset=utf-8".to_string(),
+                    body,
+                    Some(cookie),
+                );
             }
             "/style.css" | "/app.js" | "/i18n.js" | "/favicon.svg" | "/favicon.ico" => {
                 if req.path != "/favicon.ico" {
-                    let token_ok = token_from_request(ctx, req).map(|t| t == ctx.token).unwrap_or(false);
+                    let token_ok = token_from_request(ctx, req)
+                        .map(|t| t == ctx.token)
+                        .unwrap_or(false);
                     if !token_ok {
-                        return (401, json_ct, json_bytes(&json!({"ok": false, "error": "本地页面没通过验证，请从托盘重新打开主界面"})), None);
+                        return (
+                            401,
+                            json_ct,
+                            json_bytes(
+                                &json!({"ok": false, "error": "本地页面没通过验证，请从托盘重新打开主界面"}),
+                            ),
+                            None,
+                        );
                     }
                 }
                 let (ct, data): (&str, &[u8]) = match req.path.as_str() {
@@ -344,14 +416,20 @@ fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String
                     "/favicon.svg" => ("image/svg+xml", FAVICON_SVG),
                     _ => ("image/x-icon", FAVICON_ICO),
                 };
-                let body = if req.method == "HEAD" { Vec::new() } else { data.to_vec() };
+                let body = if req.method == "HEAD" {
+                    Vec::new()
+                } else {
+                    data.to_vec()
+                };
                 return (200, ct.to_string(), body, None);
             }
             "/api/health" => {
                 return (
                     200,
                     json_ct,
-                    json_bytes(&json!({"ok": true, "app": "DNS Shield", "version": crate::VERSION, "time": now_iso()})),
+                    json_bytes(
+                        &json!({"ok": true, "app": "DNS Shield", "version": crate::VERSION, "time": now_iso()}),
+                    ),
                     None,
                 );
             }
@@ -361,104 +439,283 @@ fn route(ctx: &ServerCtx, req: &Request) -> (u16, String, Vec<u8>, Option<String
 
     // API 路由统一鉴权
     if req.path.starts_with("/api/") {
-        let token_ok = token_from_request(ctx, req).map(|t| t == ctx.token).unwrap_or(false);
+        let token_ok = token_from_request(ctx, req)
+            .map(|t| t == ctx.token)
+            .unwrap_or(false);
         if !token_ok {
-            return (401, json_ct, json_bytes(&json!({"ok": false, "error": "本地页面没通过验证，请从托盘重新打开主界面"})), None);
+            return (
+                401,
+                json_ct,
+                json_bytes(
+                    &json!({"ok": false, "error": "本地页面没通过验证，请从托盘重新打开主界面"}),
+                ),
+                None,
+            );
         }
         if req.method != "GET" && req.method != "HEAD" && !is_same_origin(ctx, req) {
-            return (403, json_ct, json_bytes(&json!({"ok": false, "error": "拒绝跨站请求"})), None);
+            return (
+                403,
+                json_ct,
+                json_bytes(&json!({"ok": false, "error": "拒绝跨站请求"})),
+                None,
+            );
         }
         return route_api(ctx, req, &json_ct);
     }
 
-    (404, json_ct, json_bytes(&json!({"ok": false, "error": "未找到该路径"})), None)
+    (
+        404,
+        json_ct,
+        json_bytes(&json!({"ok": false, "error": "未找到该路径"})),
+        None,
+    )
 }
 
-fn route_api(ctx: &ServerCtx, req: &Request, json_ct: &str) -> (u16, String, Vec<u8>, Option<String>) {
+fn route_api(
+    ctx: &ServerCtx,
+    req: &Request,
+    json_ct: &str,
+) -> (u16, String, Vec<u8>, Option<String>) {
     let path = req.path.as_str();
     let method = req.method.as_str();
     let core = &ctx.core;
     match (method, path) {
-        ("GET", "/api/state") => (200, json_ct.to_string(), json_bytes(&core.get_public_state()), None),
-        ("GET", "/api/region") => (200, json_ct.to_string(), json_bytes(&core.region_info(false)), None),
+        ("GET", "/api/state") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.get_public_state()),
+            None,
+        ),
+        ("GET", "/api/region") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.region_info(false)),
+            None,
+        ),
         ("POST", "/api/region") => {
             let body = req.json_body();
-            let force = body.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false);
-            (200, json_ct.to_string(), json_bytes(&core.region_info(force)), None)
+            let force = body
+                .get("refresh")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&core.region_info(force)),
+                None,
+            )
         }
         ("POST", "/api/apply") => {
             let body = req.json_body();
-            let pid = body.get("provider_id").and_then(|v| v.as_str()).unwrap_or("");
+            let pid = body
+                .get("provider_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             if pid.is_empty() {
-                return (200, json_ct.to_string(), json_bytes(&json!({"ok": false, "error": "缺少 provider_id"})), None);
+                return (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&json!({"ok": false, "error": "缺少 provider_id"})),
+                    None,
+                );
             }
-            (200, json_ct.to_string(), json_bytes(&core.apply_provider(pid)), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&core.apply_provider(pid)),
+                None,
+            )
         }
         ("POST", "/api/restore") => (200, json_ct.to_string(), json_bytes(&core.restore()), None),
-        ("POST", "/api/reset") => (200, json_ct.to_string(), json_bytes(&core.reset_auto()), None),
-        ("POST", "/api/test") => (200, json_ct.to_string(), json_bytes(&core.run_speed_test()), None),
-        ("POST", "/api/auto") => (200, json_ct.to_string(), json_bytes(&core.auto_best()), None),
+        ("POST", "/api/reset") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.reset_auto()),
+            None,
+        ),
+        ("POST", "/api/test") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.run_speed_test()),
+            None,
+        ),
+        ("POST", "/api/auto") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.auto_best()),
+            None,
+        ),
         ("POST", "/api/leakcheck") => {
             let body = req.json_body();
             let online = body.get("online").and_then(|v| v.as_bool()).unwrap_or(true);
-            (200, json_ct.to_string(), json_bytes(&core.run_leak_check(online)), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&core.run_leak_check(online)),
+                None,
+            )
         }
-        ("POST", "/api/refresh") => (200, json_ct.to_string(), json_bytes(&core.refresh_system()), None),
+        ("POST", "/api/refresh") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.refresh_system()),
+            None,
+        ),
         ("POST", "/api/quit") => {
             let (cb) = (&ctx.on_quit) as &Callback;
             cb();
-            (200, json_ct.to_string(), json_bytes(&json!({"ok": true})), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&json!({"ok": true})),
+                None,
+            )
         }
         ("GET", "/api/proxy") => {
             let inner_state = core.get_public_state();
             let proxy = inner_state.get("proxy").cloned().unwrap_or(Value::Null);
-            (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "proxy": proxy})), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&json!({"ok": true, "proxy": proxy})),
+                None,
+            )
         }
         ("POST", "/api/proxy") => {
             let body = req.json_body();
-            (200, json_ct.to_string(), json_bytes(&core.update_proxy(&body)), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&core.update_proxy(&body)),
+                None,
+            )
         }
         ("POST", "/api/proxy/test") => {
             let body = req.json_body();
-            (200, json_ct.to_string(), json_bytes(&core.test_proxy(&body)), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&core.test_proxy(&body)),
+                None,
+            )
         }
-        ("POST", "/api/proxy/scan") => (200, json_ct.to_string(), json_bytes(&core.scan_proxy()), None),
+        ("POST", "/api/proxy/scan") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.scan_proxy()),
+            None,
+        ),
         ("POST", "/api/diagnose") => (200, json_ct.to_string(), json_bytes(&core.diagnose()), None),
         ("GET", "/api/local_proxy") | ("POST", "/api/local_proxy") => {
             if method == "POST" {
                 let body = req.json_body();
-                (200, json_ct.to_string(), json_bytes(&core.set_local_proxy(&body)), None)
+                (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&core.set_local_proxy(&body)),
+                    None,
+                )
             } else {
                 let st = core.get_public_state();
                 let lp = st.get("local_proxy").cloned().unwrap_or(Value::Null);
-                (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "local_proxy": lp})), None)
+                (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&json!({"ok": true, "local_proxy": lp})),
+                    None,
+                )
             }
         }
         ("GET", "/api/autostart") => {
             let st = core.autostart(true);
-            (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "autostart": st})), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&json!({"ok": true, "autostart": st})),
+                None,
+            )
         }
         ("POST", "/api/autostart") => {
             let body = req.json_body();
             match body.get("enabled").and_then(|v| v.as_bool()) {
-                Some(enabled) => (200, json_ct.to_string(), json_bytes(&core.set_autostart(enabled)), None),
-                None => (200, json_ct.to_string(), json_bytes(&json!({"ok": false, "error": "缺少 enabled 参数"})), None),
+                Some(enabled) => (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&core.set_autostart(enabled)),
+                    None,
+                ),
+                None => (
+                    200,
+                    json_ct.to_string(),
+                    json_bytes(&json!({"ok": false, "error": "缺少 enabled 参数"})),
+                    None,
+                ),
             }
         }
-        ("POST", "/api/rules/update") => (200, json_ct.to_string(), json_bytes(&core.update_rules()), None),
-        ("POST", "/api/show_window") => (200, json_ct.to_string(), json_bytes(&core.show_window()), None),
-        ("GET", "/api/update") => (200, json_ct.to_string(), json_bytes(&json!({"ok": true, "update": crate::update::status()})), None),
-        ("POST", "/api/update/check") => (200, json_ct.to_string(), json_bytes(&crate::update::check_now()), None),
-        ("POST", "/api/update/download") => (200, json_ct.to_string(), json_bytes(&crate::update::download_and_install()), None),
+        ("POST", "/api/rules/update") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.update_rules()),
+            None,
+        ),
+        ("POST", "/api/show_window") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&core.show_window()),
+            None,
+        ),
+        ("GET", "/api/update") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&json!({"ok": true, "update": crate::update::status()})),
+            None,
+        ),
+        ("POST", "/api/update/check") => {
+            let proxy = core.rules_proxy_endpoint();
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&crate::update::check_now(proxy.as_ref())),
+                None,
+            )
+        }
+        ("POST", "/api/update/download") => {
+            let proxy = core.rules_proxy_endpoint();
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&crate::update::download_and_install(proxy.as_ref())),
+                None,
+            )
+        }
+        ("POST", "/api/update/open-releases") => (
+            200,
+            json_ct.to_string(),
+            json_bytes(&crate::update::open_releases()),
+            None,
+        ),
         ("POST", "/api/update/restart") => {
             let core_for_restart = core.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(350));
-                core_for_restart.shutdown_cleanup();
+                // 升级重启不恢复明文 DNS：保留托管状态和快照，由新进程启动后接管；
+                // 看门狗会等待新进程出现，只有新进程迟迟未接管时才兜底恢复。
+                core_for_restart.prepare_restart();
+                std::thread::sleep(std::time::Duration::from_millis(120));
                 crate::update::restart_and_exit();
             });
-            (200, json_ct.to_string(), json_bytes(&json!({"ok": true})), None)
+            (
+                200,
+                json_ct.to_string(),
+                json_bytes(&json!({"ok": true})),
+                None,
+            )
         }
-        _ => (404, json_ct.to_string(), json_bytes(&json!({"ok": false, "error": "未找到该接口"})), None),
+        _ => (
+            404,
+            json_ct.to_string(),
+            json_bytes(&json!({"ok": false, "error": "未找到该接口"})),
+            None,
+        ),
     }
 }

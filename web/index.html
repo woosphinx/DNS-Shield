@@ -79,7 +79,7 @@
         <div class="side-status-head"><span class="status-dot"></span><span data-i18n="正在读取状态…">正在读取状态…</span></div>
         <div class="side-status-text" data-i18n="请稍候">请稍候</div>
       </div>
-      <div class="side-foot">v1.2.0 · 智能分流</div>
+      <div class="side-foot">v1.3.0 · <span data-i18n="智能分流">智能分流</span></div>
     </aside>
 
     <main class="main" id="mainScroll">
@@ -100,6 +100,10 @@
             <svg class="ico"><use href="#i-wifi"></use></svg>
             <span data-i18n="正在检测网络…">正在检测网络…</span>
           </div>
+          <button class="icon-btn update-icon-btn" type="button" id="updateBtn" data-action="update-check" title="检查更新" aria-label="检查更新" data-i18n-title="检查更新">
+            <svg class="ico"><use href="#i-refresh"></use></svg>
+            <span class="update-dot" id="updateDot" hidden></span>
+          </button>
           <button class="icon-btn" type="button" id="refreshBtn" data-action="refresh" title="刷新状态" aria-label="刷新状态" data-i18n-title="刷新状态">
             <svg class="ico"><use href="#i-refresh"></use></svg>
           </button>

@@ -9,7 +9,10 @@ pub fn build_dns_query(name: &str, qtype: u16) -> ([u8; 2], Vec<u8>) {
     let mut id_bytes = [0u8; 2];
     let hex = random_hex(2);
     if hex.len() == 4 {
-        if let (Ok(a), Ok(b)) = (u8::from_str_radix(&hex[0..2], 16), u8::from_str_radix(&hex[2..4], 16)) {
+        if let (Ok(a), Ok(b)) = (
+            u8::from_str_radix(&hex[0..2], 16),
+            u8::from_str_radix(&hex[2..4], 16),
+        ) {
             id_bytes = [a, b];
         }
     }
@@ -39,7 +42,8 @@ pub fn build_dns_query(name: &str, qtype: u16) -> ([u8; 2], Vec<u8>) {
 
 /// 读取 u16 大端。
 fn u16_at(data: &[u8], off: usize) -> Option<u16> {
-    data.get(off..off + 2).map(|b| u16::from_be_bytes([b[0], b[1]]))
+    data.get(off..off + 2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
 }
 
 /// 跳过 DNS 报文中的域名（兼容压缩指针），返回其后的偏移。
@@ -127,7 +131,12 @@ pub fn parse_dns_response(body: &[u8], expected_id: Option<&[u8]>) -> Result<Par
             return Err("DNS 应答数据被截断".into());
         }
         if rtype == 1 && rclass == 1 && rdlength == 4 {
-            let ip = Ipv4Addr::new(body[offset], body[offset + 1], body[offset + 2], body[offset + 3]);
+            let ip = Ipv4Addr::new(
+                body[offset],
+                body[offset + 1],
+                body[offset + 2],
+                body[offset + 3],
+            );
             ips.push(ip.to_string());
         }
         offset += rdlength;
@@ -164,7 +173,12 @@ pub fn min_answer_ttl(body: &[u8]) -> Option<u32> {
         if offset + 10 > body.len() {
             return None;
         }
-        let ttl = u32::from_be_bytes([body[offset + 4], body[offset + 5], body[offset + 6], body[offset + 7]]);
+        let ttl = u32::from_be_bytes([
+            body[offset + 4],
+            body[offset + 5],
+            body[offset + 6],
+            body[offset + 7],
+        ]);
         let rdlength = u16::from_be_bytes([body[offset + 8], body[offset + 9]]) as usize;
         offset += 10;
         if offset + rdlength > body.len() {
@@ -189,9 +203,13 @@ mod tests {
     #[test]
     fn min_ttl_reads_answer_records() {
         // 头部：响应、RD、RA、rcode=0；1 个问题，2 条 A 记录
-        let mut b = vec![0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00];
+        let mut b = vec![
+            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+        ];
         // 问题：example.com A IN
-        b.extend_from_slice(&[7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0]);
+        b.extend_from_slice(&[
+            7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 3, b'c', b'o', b'm', 0,
+        ]);
         b.extend_from_slice(&[0, 1, 0, 1]);
         // 记录 1：压缩指针指向问题，A，TTL=300，4 字节地址
         b.extend_from_slice(&[0xC0, 0x0C, 0, 1, 0, 1]);
@@ -207,7 +225,9 @@ mod tests {
     #[test]
     fn min_ttl_skips_non_answers() {
         // 没有记录
-        let mut empty = vec![0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+        let mut empty = vec![
+            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
         empty.extend_from_slice(&[7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0, 0, 1, 0, 1]);
         assert_eq!(min_answer_ttl(&empty), None);
         // NXDOMAIN 不缓存
@@ -279,7 +299,9 @@ pub fn extract_question(query: &[u8]) -> Option<(String, u16)> {
         if len > 63 || offset + 1 + len > query.len() {
             return None;
         }
-        labels.push(String::from_utf8_lossy(&query[offset + 1..offset + 1 + len]).to_ascii_lowercase());
+        labels.push(
+            String::from_utf8_lossy(&query[offset + 1..offset + 1 + len]).to_ascii_lowercase(),
+        );
         offset += 1 + len;
     }
     let qend = end?;
@@ -324,7 +346,12 @@ pub fn response_ips(body: &[u8]) -> Result<(u8, Vec<IpAddr>), String> {
             return Err("DNS 应答数据被截断".into());
         }
         if rclass == 1 && rtype == 1 && rdlength == 4 {
-            ips.push(IpAddr::V4(Ipv4Addr::new(body[offset], body[offset + 1], body[offset + 2], body[offset + 3])));
+            ips.push(IpAddr::V4(Ipv4Addr::new(
+                body[offset],
+                body[offset + 1],
+                body[offset + 2],
+                body[offset + 3],
+            )));
         } else if rclass == 1 && rtype == 28 && rdlength == 16 {
             let mut octets = [0u8; 16];
             octets.copy_from_slice(&body[offset..offset + 16]);

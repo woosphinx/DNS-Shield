@@ -3,7 +3,7 @@
 
 use crate::probe;
 use crate::providers::{get_provider, Provider};
-use crate::proxy::{self, ProxyConfig, ProxyEndpoint};
+use crate::proxy::{self, ProxyConfig, ProxyRoute};
 use crate::system_backend::SimulationBackend;
 use crate::util::{now_iso, round1};
 use serde_json::{json, Value};
@@ -15,7 +15,14 @@ pub struct DiagnoseContext<'a> {
     pub simulated: bool,
 }
 
-fn probe_result_json(ip: &str, host: &str, path: &str, proxy: Option<&ProxyEndpoint>, simulated: bool, provider_id: &str) -> Value {
+fn probe_result_json(
+    ip: &str,
+    host: &str,
+    path: &str,
+    route: &ProxyRoute,
+    simulated: bool,
+    provider_id: &str,
+) -> Value {
     if simulated {
         let latency = match provider_id {
             "alidns" => Some(18.4),
@@ -38,7 +45,7 @@ fn probe_result_json(ip: &str, host: &str, path: &str, proxy: Option<&ProxyEndpo
             }
         };
     }
-    match probe::probe_once(ip, host, path, 4.0, proxy) {
+    match probe::probe_once(ip, host, path, 4.0, route) {
         Ok(ms) => json!({
             "ok": true, "latency_ms": ms, "error_code": Value::Null, "error": Value::Null, "advice": Value::Null, "ip": ip,
         }),
@@ -53,32 +60,44 @@ fn row_model(pid: &str) -> Option<&'static Provider> {
 }
 
 pub fn run(ctx: &DiagnoseContext) -> Value {
-    let proxy_ep = ctx.proxy_cfg.endpoint();
+    let is_transparent = ctx.proxy_cfg.is_transparent();
+    let proxy_route = ctx.proxy_cfg.route();
+    let proxy_ep = proxy_route.endpoint().cloned();
 
-    // 1. 代理端点检测
-    let proxy_endpoint = match &proxy_ep {
-        Some(ep) => match proxy::check_proxy_endpoint(ep, 2.5) {
-            Ok(ms) => json!({
-                "enabled": true, "configured": true, "reachable": true, "latency_ms": ms,
-                "host": ep.host, "port": ep.port, "type": ep.kind,
-                "error_code": Value::Null, "error": Value::Null, "advice": Value::Null,
-            }),
-            Err(e) => json!({
-                "enabled": true, "configured": true, "reachable": false, "latency_ms": Value::Null,
-                "host": ep.host, "port": ep.port, "type": ep.kind,
-                "error_code": e.code, "error": e.error, "advice": e.advice,
-            }),
-        },
-        None => {
-            let configured = !ctx.proxy_cfg.host.trim().is_empty() && ctx.proxy_cfg.port != 0;
-            let pe = probe::err("proxy_unreachable", None);
-            json!({
-                "enabled": false, "configured": configured, "reachable": false, "latency_ms": Value::Null,
-                "host": ctx.proxy_cfg.host, "port": ctx.proxy_cfg.port, "type": ctx.proxy_cfg.kind,
-                "error_code": if ctx.proxy_cfg.enabled { Value::String(pe.code.clone()) } else { Value::Null },
-                "error": if ctx.proxy_cfg.enabled { Value::String("代理设置没填完整（地址或端口不对）".into()) } else { Value::Null },
-                "advice": if ctx.proxy_cfg.enabled { Value::String(pe.advice) } else { Value::Null },
-            })
+    // 1. 代理端点检测（透明代理没有本地端口，出口验证由代理页/泄露检测单独显示）
+    let proxy_endpoint = if is_transparent {
+        json!({
+            "enabled": true, "configured": true, "reachable": false, "transparent": true,
+            "host": "", "port": 0, "type": "transparent",
+            "error_code": "proxy_path_unverified",
+            "error": "代理路径未验证",
+            "advice": "透明代理模式没有本地端口；请确认 TUN / 透明代理已经接管发往境外 DNS 的流量。",
+        })
+    } else {
+        match &proxy_ep {
+            Some(ep) => match proxy::check_proxy_endpoint(ep, 2.5) {
+                Ok(ms) => json!({
+                    "enabled": true, "configured": true, "reachable": true, "latency_ms": ms,
+                    "host": ep.host, "port": ep.port, "type": ep.kind,
+                    "error_code": Value::Null, "error": Value::Null, "advice": Value::Null,
+                }),
+                Err(e) => json!({
+                    "enabled": true, "configured": true, "reachable": false, "latency_ms": Value::Null,
+                    "host": ep.host, "port": ep.port, "type": ep.kind,
+                    "error_code": e.code, "error": e.error, "advice": e.advice,
+                }),
+            },
+            None => {
+                let configured = !ctx.proxy_cfg.host.trim().is_empty() && ctx.proxy_cfg.port != 0;
+                let pe = probe::err("proxy_unreachable", None);
+                json!({
+                    "enabled": false, "configured": configured, "reachable": false, "latency_ms": Value::Null,
+                    "host": ctx.proxy_cfg.host, "port": ctx.proxy_cfg.port, "type": ctx.proxy_cfg.kind,
+                    "error_code": if ctx.proxy_cfg.enabled { Value::String(pe.code.clone()) } else { Value::Null },
+                    "error": if ctx.proxy_cfg.enabled { Value::String("代理设置没填完整（地址或端口不对）".into()) } else { Value::Null },
+                    "advice": if ctx.proxy_cfg.enabled { Value::String(pe.advice) } else { Value::Null },
+                })
+            }
         }
     };
 
@@ -95,12 +114,34 @@ pub fn run(ctx: &DiagnoseContext) -> Value {
     let mut rows = Vec::new();
     for pid in target_ids {
         let Some(p) = row_model(pid) else { continue };
-        let ip = p.effective_probe_ips().first().copied().unwrap_or("").to_string();
-        let direct = probe_result_json(&ip, p.probe_host, p.probe_path, None, ctx.simulated, p.id);
+        let ip = p
+            .effective_probe_ips()
+            .first()
+            .copied()
+            .unwrap_or("")
+            .to_string();
+        let direct_route = if is_transparent {
+            ProxyRoute::Transparent
+        } else {
+            ProxyRoute::Direct
+        };
+        let direct = probe_result_json(
+            &ip,
+            p.probe_host,
+            p.probe_path,
+            &direct_route,
+            ctx.simulated,
+            p.id,
+        );
         let via_proxy = match &proxy_ep {
-            Some(ep) if json_bool(&proxy_endpoint, "reachable") => {
-                probe_result_json(&ip, p.probe_host, p.probe_path, Some(ep), ctx.simulated, p.id)
-            }
+            Some(ep) if json_bool(&proxy_endpoint, "reachable") => probe_result_json(
+                &ip,
+                p.probe_host,
+                p.probe_path,
+                &ProxyRoute::Local(ep.clone()),
+                ctx.simulated,
+                p.id,
+            ),
             _ => Value::Null,
         };
         let is_current = ctx
@@ -121,34 +162,63 @@ pub fn run(ctx: &DiagnoseContext) -> Value {
 
     // 3. 汇总
     let direct_total = rows.len();
-    let direct_ok = rows.iter().filter(|r| json_bool(&r["direct"], "ok")).count();
+    let direct_ok = rows
+        .iter()
+        .filter(|r| json_bool(&r["direct"], "ok"))
+        .count();
     let proxy_rows: Vec<&Value> = rows.iter().filter(|r| r["proxy"].is_object()).collect();
     let proxy_total = proxy_rows.len();
-    let proxy_ok = proxy_rows.iter().filter(|r| json_bool(&r["proxy"], "ok")).count();
+    let proxy_ok = proxy_rows
+        .iter()
+        .filter(|r| json_bool(&r["proxy"], "ok"))
+        .count();
 
     // 4. 生成排查建议
     let mut advice: Vec<String> = Vec::new();
     let proxy_reachable = json_bool(&proxy_endpoint, "reachable");
-    let proxy_enabled = ctx.proxy_cfg.enabled;
+    let proxy_enabled = ctx.proxy_cfg.enabled && !is_transparent;
+    if is_transparent {
+        if direct_total > 0 && direct_ok == direct_total {
+            advice.push("透明代理 / TUN 路径检查通过，所选 DNS 经透明代理访问正常。".into());
+        } else {
+            let any_unverified = rows
+                .iter()
+                .any(|r| r["direct"]["error_code"].as_str() == Some("proxy_path_unverified"));
+            if any_unverified {
+                advice.push("代理路径未验证：系统路由没有确认经过 TUN 网卡，或 TUN 路径不可用。请确认透明代理 / TUN 已开启并接管发往境外 DNS 的流量；DNS Shield 不会在代理路径未验证时直接连接境外 DNS。".into());
+            } else {
+                advice.push("透明代理路径存在，但部分 DNS 访问失败：检查代理节点能否访问对应 DNS，或者换一个节点。".into());
+            }
+        }
+    }
 
     let cn_direct_ok = rows
         .iter()
         .any(|r| (r["id"] == "alidns" || r["id"] == "dnspod") && json_bool(&r["direct"], "ok"));
-    let intl_rows: Vec<&Value> = rows.iter().filter(|r| r["id"] != "alidns" && r["id"] != "dnspod").collect();
+    let intl_rows: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r["id"] != "alidns" && r["id"] != "dnspod")
+        .collect();
     let intl_direct_ok = intl_rows.iter().any(|r| json_bool(&r["direct"], "ok"));
     let intl_direct_fail = intl_rows.iter().any(|r| {
         let code = r["direct"]["error_code"].as_str().unwrap_or("");
         matches!(code, "timeout" | "tls_reset" | "tls_timeout" | "reset")
     });
 
-    if direct_total > 0 && direct_ok == direct_total && (!proxy_enabled || proxy_ok == proxy_total) {
+    if !is_transparent
+        && direct_total > 0
+        && direct_ok == direct_total
+        && (!proxy_enabled || proxy_ok == proxy_total)
+    {
         advice.push("当前网络直连各个 DNS 都正常，没发现需要额外检查的地方。".into());
     }
-    if cn_direct_ok && !intl_direct_ok && intl_direct_fail {
+    if !is_transparent && cn_direct_ok && !intl_direct_ok && intl_direct_fail {
         advice.push("直连国内的 DNS 没问题，但国外的节点超时或者加密握手被重置。这通常是当前网络把国外的 443 端口拦了，不是程序坏了，也不是 DNS 地址填错了。配好并打开本地代理再试就行。".into());
     }
     if !proxy_enabled {
-        let timeout_all = rows.iter().all(|r| r["direct"]["error_code"].as_str().unwrap_or("") == "timeout");
+        let timeout_all = rows
+            .iter()
+            .all(|r| r["direct"]["error_code"].as_str().unwrap_or("") == "timeout");
         if timeout_all {
             advice.push("直连全部都超时了：先确认电脑有没有联网，或者这个网络是不是不让用 443 端口的加密 DNS。".into());
         }
@@ -208,7 +278,9 @@ pub fn run(ctx: &DiagnoseContext) -> Value {
     }
 
     let found_ports = if ctx.simulated {
-        vec![json!({ "host": "127.0.0.1", "port": 7897, "type": "http", "latency_ms": 0.4, "url": "http://127.0.0.1:7897" })]
+        vec![
+            json!({ "host": "127.0.0.1", "port": 7897, "type": "http", "latency_ms": 0.4, "url": "http://127.0.0.1:7897" }),
+        ]
     } else {
         proxy::scan_local_proxy_ports()
     };

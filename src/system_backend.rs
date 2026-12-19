@@ -74,15 +74,30 @@ pub struct Adapter {
     /// 网卡自身的 IP 地址
     pub ips: Vec<String>,
     pub gateway: String,
+    /// IPv6 默认路由（::/0）的下一跳
+    pub gateway_v6: String,
     pub has_v4: bool,
     pub has_v6: bool,
+    /// 该活动网卡是否存在 IPv6 默认路由（::/0）
+    pub has_v6_route: bool,
     pub source_v4: String,
     pub source_v6: String,
     pub dhcp_v4: Vec<String>,
     pub dhcp_v6: Vec<String>,
+    /// 网卡类型：physical / vpn / virtual / system
+    pub kind: String,
+    /// 网卡用途：wifi / ethernet / tun / vpn / hyperv / wsl / vm / bluetooth / pseudo / virtual / unknown
+    pub role: String,
+    /// 是否允许 DNS Shield 自动修改这张网卡的 DNS（仅物理 Wi-Fi / 以太网为 true）
+    pub manageable: bool,
+    pub virtual_adapter: bool,
 }
 
 impl Adapter {
+    pub fn has_v6_ip(&self) -> bool {
+        self.ips.iter().any(|ip| ip.contains(':'))
+    }
+
     pub fn public_json(&self) -> Value {
         json!({
             "index": self.index,
@@ -90,9 +105,17 @@ impl Adapter {
             "description": self.description,
             "ipv4": self.ipv4,
             "ipv6": self.ipv6,
+            "ips": self.ips,
             "gateway": self.gateway,
+            "gateway_v6": self.gateway_v6,
             "has_v4": self.has_v4,
             "has_v6": self.has_v6,
+            "has_v6_ip": self.has_v6_ip(),
+            "has_v6_route": self.has_v6_route,
+            "kind": self.kind,
+            "role": self.role,
+            "manageable": self.manageable,
+            "virtual": self.virtual_adapter,
         })
     }
 }
@@ -153,9 +176,19 @@ pub trait SystemBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     fn read_system(&self) -> Result<LiveSystem, String>;
     fn apply_provider(&self, provider: &Provider, strict: bool) -> Result<ApplyResult, String>;
-    fn apply_local_dns(&self) -> Result<ApplyResult, String>;
-    fn restore(&self, snapshot: &Value, managed_servers: &[String], global_mode: &str) -> Result<RestoreResult, String>;
-    fn reset_auto(&self, snapshot: Option<&Value>, touched_doh: &[String]) -> Result<RestoreResult, String>;
+    /// ipv6_ready 为 false 时绝不把系统 IPv6 DNS 指向 ::1。
+    fn apply_local_dns(&self, ipv6_ready: bool) -> Result<ApplyResult, String>;
+    fn restore(
+        &self,
+        snapshot: &Value,
+        managed_servers: &[String],
+        global_mode: &str,
+    ) -> Result<RestoreResult, String>;
+    fn reset_auto(
+        &self,
+        snapshot: Option<&Value>,
+        touched_doh: &[String],
+    ) -> Result<RestoreResult, String>;
     fn write_smhnr(&self, state: &SmhnrState) -> Result<(), String>;
     fn simulate_speed_test(&self, _providers: &[&'static Provider]) -> Option<Map<String, Value>> {
         None
@@ -168,7 +201,9 @@ pub fn is_admin() -> bool {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+        use windows::Win32::Security::{
+            GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+        };
         use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
         let mut token = windows::Win32::Foundation::HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
@@ -196,7 +231,9 @@ pub fn is_admin() -> bool {
 pub fn windows_build() -> u32 {
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
-    if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion") {
+    if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+    {
         if let Ok(s) = key.get_value::<String, _>("CurrentBuildNumber") {
             if let Ok(n) = s.trim().parse::<u32>() {
                 return n;
@@ -215,10 +252,19 @@ pub fn read_smhnr_state() -> SmhnrState {
     use winreg::RegKey;
     match RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(SMHNR_KEY, KEY_READ) {
         Ok(key) => match key.get_value::<u32, _>(SMHNR_VALUE) {
-            Ok(v) => SmhnrState { exists: true, value: v },
-            Err(_) => SmhnrState { exists: false, value: 0 },
+            Ok(v) => SmhnrState {
+                exists: true,
+                value: v,
+            },
+            Err(_) => SmhnrState {
+                exists: false,
+                value: 0,
+            },
         },
-        Err(_) => SmhnrState { exists: false, value: 0 },
+        Err(_) => SmhnrState {
+            exists: false,
+            value: 0,
+        },
     }
 }
 
@@ -234,7 +280,9 @@ pub fn write_smhnr_state(state: &SmhnrState) -> Result<(), String> {
             key.set_value(SMHNR_VALUE, &(state.value as u32))
                 .map_err(|e| format!("写入注册表值失败：{}", e))?;
         } else {
-            if let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(SMHNR_KEY, KEY_SET_VALUE) {
+            if let Ok(key) =
+                RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(SMHNR_KEY, KEY_SET_VALUE)
+            {
                 let _ = key.delete_value(SMHNR_VALUE);
             }
         }
@@ -264,12 +312,20 @@ pub fn normalize_global_mode(mode: Option<&str>) -> String {
 pub fn parse_global_doh_text(text: &str) -> String {
     for line in text.lines() {
         let lower = line.to_lowercase();
-        let Some(pos) = lower.find("doh") else { continue };
+        let Some(pos) = lower.find("doh") else {
+            continue;
+        };
         let rest = &lower[pos + 3..];
         // 冒号可能是 ASCII ':'（1 字节）或全角 '：'（3 字节），必须按字符边界切分
-        let Some(colon) = rest.find(|c: char| c == ':' || c == '：') else { continue };
+        let Some(colon) = rest.find(|c: char| c == ':' || c == '：') else {
+            continue;
+        };
         let after = &rest[colon..];
-        let sep_len = if after.starts_with('：') { '：'.len_utf8() } else { 1 };
+        let sep_len = if after.starts_with('：') {
+            '：'.len_utf8()
+        } else {
+            1
+        };
         let value_part = after[sep_len..].trim();
         let word: String = value_part
             .chars()
@@ -299,14 +355,20 @@ fn read_enable_auto_doh() -> Option<u32> {
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
     use winreg::RegKey;
     let key = RegKey::predef(HKEY_LOCAL_MACHINE)
-        .open_subkey_with_flags("SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters", KEY_READ)
+        .open_subkey_with_flags(
+            "SYSTEM\\CurrentControlSet\\Services\\Dnscache\\Parameters",
+            KEY_READ,
+        )
         .ok()?;
     key.get_value::<u32, _>("EnableAutoDoh").ok()
 }
 
 pub(crate) fn powershell_path() -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-    let candidate = format!("{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", root);
+    let candidate = format!(
+        "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        root
+    );
     if std::path::Path::new(&candidate).exists() {
         candidate
     } else {
@@ -341,7 +403,11 @@ pub fn run_powershell(script: &str, timeout_secs: f64) -> Result<String, String>
 }
 
 /// 和 run_powershell 一样，额外通过环境变量把参数传给脚本（避免在命令行里拼接路径）。
-pub fn run_powershell_with_env(script: &str, envs: &[(&str, String)], timeout_secs: f64) -> Result<String, String> {
+pub fn run_powershell_with_env(
+    script: &str,
+    envs: &[(&str, String)],
+    timeout_secs: f64,
+) -> Result<String, String> {
     let encoded = base64_utf16le(script);
     let mut cmd = Command::new(powershell_path());
     for (k, v) in envs {
@@ -374,30 +440,42 @@ pub fn has_doh_cmdlet() -> bool {
     })
 }
 
-fn run_command_with_timeout(mut cmd: Command, timeout_secs: f64, timeout_msg: &str) -> Result<String, String> {
+fn run_command_with_timeout(
+    mut cmd: Command,
+    timeout_secs: f64,
+    timeout_msg: &str,
+) -> Result<String, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("无法启动 PowerShell：{}", e))?;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("无法启动 PowerShell：{}", e))?;
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
-    let out_handle = std::thread::spawn(move || {
+    // 用通道收输出并加等待上限：超时杀掉子进程后，如果管道仍被继承该句柄的
+    // 子进程占用，直接 join 读线程会永久卡住，进而把整个调用方（包括状态接口）拖死。
+    let (out_tx, out_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (err_tx, err_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut s) = stdout_pipe.take() {
             let _ = s.read_to_end(&mut buf);
         }
-        buf
+        let _ = out_tx.send(buf);
     });
-    let err_handle = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut s) = stderr_pipe.take() {
             let _ = s.read_to_end(&mut buf);
         }
-        buf
+        let _ = err_tx.send(buf);
     });
     let start = Instant::now();
     let limit = Duration::from_secs_f64(timeout_secs.max(1.0));
@@ -407,7 +485,6 @@ fn run_command_with_timeout(mut cmd: Command, timeout_secs: f64, timeout_msg: &s
             Ok(None) => {
                 if start.elapsed() > limit {
                     let _ = child.kill();
-                    let _ = child.wait();
                     break None;
                 }
                 std::thread::sleep(Duration::from_millis(40));
@@ -415,8 +492,12 @@ fn run_command_with_timeout(mut cmd: Command, timeout_secs: f64, timeout_msg: &s
             Err(_) => break None,
         }
     };
-    let stdout = out_handle.join().unwrap_or_default();
-    let stderr = err_handle.join().unwrap_or_default();
+    let stdout = out_rx
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or_default();
+    let stderr = err_rx
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or_default();
     let Some(status) = status else {
         return Err(timeout_msg.to_string());
     };
@@ -424,12 +505,20 @@ fn run_command_with_timeout(mut cmd: Command, timeout_secs: f64, timeout_msg: &s
     if !status.success() {
         let err_text = String::from_utf8_lossy(&stderr);
         if out_text.is_empty() {
-            return Err(format!("PowerShell 退出码 {}：{}", status.code().unwrap_or(-1), err_text.trim()));
+            return Err(format!(
+                "PowerShell 退出码 {}：{}",
+                status.code().unwrap_or(-1),
+                err_text.trim()
+            ));
         }
         return Err(format!(
             "PowerShell 退出码 {}：{}",
             status.code().unwrap_or(-1),
-            if err_text.trim().is_empty() { out_text.as_str() } else { err_text.trim() }
+            if err_text.trim().is_empty() {
+                out_text.as_str()
+            } else {
+                err_text.trim()
+            }
         ));
     }
     Ok(out_text)
@@ -441,13 +530,21 @@ pub fn parse_ps_json(text: &str) -> Result<Value, String> {
     if trimmed.is_empty() {
         return Err("系统命令没有返回任何数据".into());
     }
-    let start = trimmed.find('{').ok_or_else(|| format!("系统返回数据格式异常：{}", trimmed.chars().take(160).collect::<String>()))?;
-    let end = trimmed.rfind('}').ok_or_else(|| "系统返回数据格式异常：缺少 JSON 结尾".to_string())?;
+    let start = trimmed.find('{').ok_or_else(|| {
+        format!(
+            "系统返回数据格式异常：{}",
+            trimmed.chars().take(160).collect::<String>()
+        )
+    })?;
+    let end = trimmed
+        .rfind('}')
+        .ok_or_else(|| "系统返回数据格式异常：缺少 JSON 结尾".to_string())?;
     if end < start {
         return Err("系统返回数据格式异常".into());
     }
     let json_text = &trimmed[start..=end];
-    let data: Value = serde_json::from_str(json_text).map_err(|e| format!("解析系统返回数据失败：{}", e))?;
+    let data: Value =
+        serde_json::from_str(json_text).map_err(|e| format!("解析系统返回数据失败：{}", e))?;
     if !data.is_object() {
         return Err("系统返回数据结构异常".into());
     }
@@ -517,6 +614,122 @@ fn list_of_strings(v: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+fn infer_adapter_meta(
+    name: &str,
+    description: &str,
+    media: &str,
+    raw_kind: &str,
+    raw_role: &str,
+    raw_manageable: Option<bool>,
+) -> (String, String, bool) {
+    let k = raw_kind.trim().to_lowercase();
+    let r = raw_role.trim().to_lowercase();
+    if !k.is_empty() && !r.is_empty() {
+        if let Some(m) = raw_manageable {
+            // 即使脚本给了标记，也强制只有 physical 的 wifi/ethernet 才可管理。
+            let allowed = m && k == "physical" && (r == "wifi" || r == "ethernet");
+            return (k, r, allowed);
+        }
+    }
+    let text = format!("{} {}", name, description).to_lowercase();
+    if text.contains("loopback")
+        || text.contains("teredo")
+        || text.contains("isatap")
+        || text.contains("ip-https")
+        || text.contains("pseudo")
+        || text.contains("wan miniport")
+    {
+        return ("system".into(), "pseudo".into(), false);
+    }
+    let vpn_or_tun = [
+        "clash",
+        "mihomo",
+        "sing-box",
+        "singbox",
+        "wintun",
+        "wireguard",
+        "meta tunnel",
+        "utun",
+        "openvpn",
+        "ovpn",
+        "tap-windows",
+        "tap adapter",
+        "tailscale",
+        "zerotier",
+        "anyconnect",
+        "globalprotect",
+        "fortinet",
+        "fortissl",
+        "sangfor",
+        "easyconnect",
+        "pulse secure",
+        "softether",
+        "neorouter",
+        "radmin",
+    ];
+    if vpn_or_tun.iter().any(|w| text.contains(w))
+        || text
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == "vpn")
+    {
+        let tun = [
+            "clash",
+            "mihomo",
+            "sing-box",
+            "singbox",
+            "wintun",
+            "meta tunnel",
+            "utun",
+        ]
+        .iter()
+        .any(|w| text.contains(w));
+        return (
+            "vpn".into(),
+            if tun { "tun".into() } else { "vpn".into() },
+            false,
+        );
+    }
+    if text.contains("bluetooth") {
+        return ("virtual".into(), "bluetooth".into(), false);
+    }
+    if [
+        "hyper-v",
+        "vethernet",
+        "wsl",
+        "docker",
+        "vmware",
+        "vmnet",
+        "virtualbox",
+        "vbox",
+        "qemu",
+        "virbr",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+    {
+        let role = if text.contains("wsl") {
+            "wsl"
+        } else if text.contains("hyper-v") || text.contains("vethernet") {
+            "hyperv"
+        } else {
+            "vm"
+        };
+        return ("virtual".into(), role.into(), false);
+    }
+    let m = media.to_lowercase();
+    if m.contains("802.11")
+        || m.contains("wireless")
+        || text.contains("wi-fi")
+        || text.contains("wlan")
+    {
+        return ("physical".into(), "wifi".into(), true);
+    }
+    if m.contains("802.3") || m.contains("ethernet") {
+        return ("physical".into(), "ethernet".into(), true);
+    }
+    ("virtual".into(), "unknown".into(), false)
+}
+
 /// 把 PowerShell 返回的原始快照转换成内部统一结构（大小写不敏感字段名）。
 pub fn normalize_raw_snapshot(data: &Value) -> LiveSystem {
     let Some(obj) = data.as_object() else {
@@ -532,7 +745,10 @@ pub fn normalize_raw_snapshot(data: &Value) -> LiveSystem {
             .into_iter()
             .filter(|ip| {
                 let l = ip.to_lowercase();
-                !(ip.starts_with("169.254.") || ip.starts_with("127.") || l.starts_with("fe80") || l == "::1")
+                !(ip.starts_with("169.254.")
+                    || ip.starts_with("127.")
+                    || l.starts_with("fe80")
+                    || l == "::1")
             })
             .collect();
         let has_v4_ip = ips.iter().any(|ip| !ip.contains(':'));
@@ -541,27 +757,64 @@ pub fn normalize_raw_snapshot(data: &Value) -> LiveSystem {
         let has_v6 = !ipv6.is_empty() || has_v6_ip;
         let source_v4 = {
             let s = value_to_string(get_any(a, &["SourceV4", "source_v4"])).to_lowercase();
-            if s == "static" || s == "dhcp" { s } else if ipv4.is_empty() { "dhcp".into() } else { "dhcp".into() }
+            if s == "static" || s == "dhcp" {
+                s
+            } else if ipv4.is_empty() {
+                "dhcp".into()
+            } else {
+                "dhcp".into()
+            }
         };
         let source_v6 = {
             let s = value_to_string(get_any(a, &["SourceV6", "source_v6"])).to_lowercase();
-            if s == "static" || s == "dhcp" { s } else { "dhcp".into() }
+            if s == "static" || s == "dhcp" {
+                s
+            } else {
+                "dhcp".into()
+            }
         };
+        let name = value_to_string(get_any(a, &["Name", "name"]));
+        let description = value_to_string(get_any(a, &["Description", "description"]));
+        let media = value_to_string(get_any(a, &["Media", "media"]));
+        let raw_kind = value_to_string(get_any(a, &["Kind", "kind"]));
+        let raw_role = value_to_string(get_any(a, &["Role", "role"]));
+        let raw_manageable = get_any(a, &["Manageable", "manageable"]).and_then(|v| v.as_bool());
+        let raw_virtual = get_any(a, &["Virtual", "virtual", "virtual_adapter"])
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let (kind, role, manageable) = infer_adapter_meta(
+            &name,
+            &description,
+            &media,
+            &raw_kind,
+            &raw_role,
+            raw_manageable,
+        );
         adapters.push(Adapter {
-            index: get_any(a, &["Index", "index"]).and_then(|v| v.as_i64()).unwrap_or(0) as i32,
-            name: value_to_string(get_any(a, &["Name", "name"])),
-            description: value_to_string(get_any(a, &["Description", "description"])),
-            media: value_to_string(get_any(a, &["Media", "media"])),
+            index: get_any(a, &["Index", "index"])
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0) as i32,
+            name,
+            description,
+            media,
             ipv4,
             ipv6,
             ips,
             gateway: value_to_string(get_any(a, &["Gateway", "gateway"])),
+            gateway_v6: value_to_string(get_any(a, &["GatewayV6", "gateway_v6"])),
             has_v4,
             has_v6,
+            has_v6_route: get_any(a, &["HasV6Route", "has_v6_route"])
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             source_v4,
             source_v6,
             dhcp_v4: dedupe_strings(list_of_strings(get_any(a, &["DhcpV4", "dhcp_v4"]))),
             dhcp_v6: dedupe_strings(list_of_strings(get_any(a, &["DhcpV6", "dhcp_v6"]))),
+            virtual_adapter: raw_virtual || kind != "physical",
+            kind,
+            role,
+            manageable,
         });
     }
     let mut doh_entries = Vec::new();
@@ -570,8 +823,12 @@ pub fn normalize_raw_snapshot(data: &Value) -> LiveSystem {
         doh_entries.push(DohEntry {
             server: value_to_string(get_any(e, &["ServerAddress", "server"])),
             template: value_to_string(get_any(e, &["DohTemplate", "template"])),
-            allow_fallback: get_any(e, &["AllowFallbackToUdp", "allow_fallback"]).and_then(|v| v.as_bool()).unwrap_or(false),
-            auto_upgrade: get_any(e, &["AutoUpgrade", "auto_upgrade"]).and_then(|v| v.as_bool()).unwrap_or(false),
+            allow_fallback: get_any(e, &["AllowFallbackToUdp", "allow_fallback"])
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            auto_upgrade: get_any(e, &["AutoUpgrade", "auto_upgrade"])
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         });
     }
     LiveSystem {
@@ -585,18 +842,30 @@ pub fn normalize_raw_snapshot(data: &Value) -> LiveSystem {
 fn normalize_apply_result(data: &Value) -> ApplyResult {
     ApplyResult {
         ok: data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
-        error: data.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()),
+        error: data
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty()),
         adapters: as_list(data.get("adapters")),
         warnings: list_of_strings(data.get("warnings")),
         doh_registered: list_of_strings(data.get("doh_registered")),
-        global_mode: data.get("global_mode").and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()),
+        global_mode: data
+            .get("global_mode")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty()),
     }
 }
 
 fn normalize_restore_result(data: &Value) -> RestoreResult {
     RestoreResult {
         ok: data.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
-        error: data.get("error").and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()),
+        error: data
+            .get("error")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty()),
         adapters: as_list(data.get("adapters")),
         warnings: list_of_strings(data.get("warnings")),
         doh_restored: list_of_strings(data.get("doh_restored")),
@@ -655,7 +924,10 @@ impl SystemBackend for WindowsBackend {
             format!("Windows（Build {}）", build)
         };
         let (windows_label, reason) = if !is_win {
-            ("非 Windows 系统".to_string(), Some("非 Windows 系统".to_string()))
+            (
+                "非 Windows 系统".to_string(),
+                Some("非 Windows 系统".to_string()),
+            )
         } else if build == 0 {
             (win11_label, Some("认不出这个 Windows 的版本号。DNS Shield 需要 Windows 11（Build 22000 及以上）才能设置系统级加密 DNS".to_string()))
         } else if build < 22000 {
@@ -666,7 +938,11 @@ impl SystemBackend for WindowsBackend {
             (win11_label, None)
         };
         Capabilities {
-            platform: if is_win { "windows".into() } else { std::env::consts::OS.to_string() },
+            platform: if is_win {
+                "windows".into()
+            } else {
+                std::env::consts::OS.to_string()
+            },
             build,
             supported,
             is_admin: admin,
@@ -677,7 +953,11 @@ impl SystemBackend for WindowsBackend {
     }
 
     fn read_system(&self) -> Result<LiveSystem, String> {
-        let output = run_powershell(ps_scripts::SNAPSHOT_SCRIPT, 45.0)?;
+        let output = run_powershell(
+            &ps_scripts::SNAPSHOT_SCRIPT
+                .replace("__ADAPTER_HELPERS__", ps_scripts::ADAPTER_HELPERS),
+            45.0,
+        )?;
         let data = parse_ps_json(&output)?;
         let mut live = normalize_raw_snapshot(&data);
         live.doh_mode = Self::read_global_doh_mode();
@@ -697,36 +977,58 @@ impl SystemBackend for WindowsBackend {
             "doh": doh,
             "strict": strict,
         });
-        let script = ps_scripts::APPLY_TEMPLATE.replace("__PAYLOAD__", &payload_json(&payload)?);
+        let script = ps_scripts::APPLY_TEMPLATE
+            .replace("__ADAPTER_HELPERS__", ps_scripts::ADAPTER_HELPERS)
+            .replace("__PAYLOAD__", &payload_json(&payload)?);
         let output = run_powershell(&script, 90.0)?;
         let data = parse_ps_json(&output)?;
         Ok(normalize_apply_result(&data))
     }
 
-    fn apply_local_dns(&self) -> Result<ApplyResult, String> {
-        let payload = json!({ "servers_v4": ["127.0.0.1"], "servers_v6": ["::1"] });
-        let script = ps_scripts::APPLY_LOCAL_TEMPLATE.replace("__PAYLOAD__", &payload_json(&payload)?);
+    fn apply_local_dns(&self, ipv6_ready: bool) -> Result<ApplyResult, String> {
+        let servers_v6: Vec<&str> = if ipv6_ready { vec!["::1"] } else { Vec::new() };
+        let payload = json!({ "servers_v4": ["127.0.0.1"], "servers_v6": servers_v6 });
+        let script = ps_scripts::APPLY_LOCAL_TEMPLATE
+            .replace("__ADAPTER_HELPERS__", ps_scripts::ADAPTER_HELPERS)
+            .replace("__PAYLOAD__", &payload_json(&payload)?);
         let output = run_powershell(&script, 90.0)?;
         let data = parse_ps_json(&output)?;
         Ok(normalize_apply_result(&data))
     }
 
-    fn restore(&self, snapshot: &Value, managed_servers: &[String], global_mode: &str) -> Result<RestoreResult, String> {
+    fn restore(
+        &self,
+        snapshot: &Value,
+        managed_servers: &[String],
+        global_mode: &str,
+    ) -> Result<RestoreResult, String> {
         let mut snapshot_adapters = Vec::new();
-        for item in snapshot.get("adapters").map(|v| as_list(Some(v))).unwrap_or_default() {
+        for item in snapshot
+            .get("adapters")
+            .map(|v| as_list(Some(v)))
+            .unwrap_or_default()
+        {
             let Some(s) = item.as_object() else { continue };
             let old_v4 = list_of_strings(get_any(s, &["old_v4"]));
             let old_v6 = list_of_strings(get_any(s, &["old_v6"]));
             let source_v4 = match get_any(s, &["source_v4"]).and_then(|v| v.as_str()) {
                 Some(v) if v == "static" || v == "dhcp" => v.to_string(),
                 _ => {
-                    if old_v4.is_empty() { "dhcp".to_string() } else { "legacy".to_string() }
+                    if old_v4.is_empty() {
+                        "dhcp".to_string()
+                    } else {
+                        "legacy".to_string()
+                    }
                 }
             };
             let source_v6 = match get_any(s, &["source_v6"]).and_then(|v| v.as_str()) {
                 Some(v) if v == "static" || v == "dhcp" => v.to_string(),
                 _ => {
-                    if old_v6.is_empty() { "dhcp".to_string() } else { "legacy".to_string() }
+                    if old_v6.is_empty() {
+                        "dhcp".to_string()
+                    } else {
+                        "legacy".to_string()
+                    }
                 }
             };
             snapshot_adapters.push(json!({
@@ -738,9 +1040,17 @@ impl SystemBackend for WindowsBackend {
             }));
         }
         let mut doh_entries = Vec::new();
-        let doh_snapshot_available = snapshot.get("doh_entries").map(|v| v.is_array()).unwrap_or(false);
+        let doh_snapshot_available = snapshot
+            .get("doh_entries")
+            .map(|v| v.is_array())
+            .unwrap_or(false);
         if doh_snapshot_available {
-            for item in snapshot.get("doh_entries").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+            for item in snapshot
+                .get("doh_entries")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+            {
                 let Some(o) = item.as_object() else { continue };
                 let server = value_to_string(get_any(o, &["server", "ServerAddress"]));
                 if server.trim().is_empty() {
@@ -767,13 +1077,18 @@ impl SystemBackend for WindowsBackend {
             "doh_entries": doh_entries,
             "doh_touched": touched,
         });
-        let script = ps_scripts::restore_template().replace("__PAYLOAD__", &payload_json(&payload)?);
+        let script =
+            ps_scripts::restore_template().replace("__PAYLOAD__", &payload_json(&payload)?);
         let output = run_powershell(&script, 90.0)?;
         let data = parse_ps_json(&output)?;
         Ok(normalize_restore_result(&data))
     }
 
-    fn reset_auto(&self, snapshot: Option<&Value>, touched_doh: &[String]) -> Result<RestoreResult, String> {
+    fn reset_auto(
+        &self,
+        snapshot: Option<&Value>,
+        touched_doh: &[String],
+    ) -> Result<RestoreResult, String> {
         let mut signature = Vec::new();
         for p in crate::providers::PROVIDERS {
             for ip in p.all_servers() {
@@ -787,9 +1102,18 @@ impl SystemBackend for WindowsBackend {
         let mut doh_entries = Vec::new();
         let mut doh_snapshot_available = false;
         if let Some(snap) = snapshot {
-            if snap.get("doh_entries").map(|v| v.is_array()).unwrap_or(false) {
+            if snap
+                .get("doh_entries")
+                .map(|v| v.is_array())
+                .unwrap_or(false)
+            {
                 doh_snapshot_available = true;
-                for item in snap.get("doh_entries").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+                for item in snap
+                    .get("doh_entries")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default()
+                {
                     let Some(o) = item.as_object() else { continue };
                     let server = value_to_string(get_any(o, &["server", "ServerAddress"]));
                     if server.trim().is_empty() {
@@ -832,8 +1156,14 @@ const SIM_BUILTIN_DOH: &[(&str, &str)] = &[
     ("1.0.0.1", "https://cloudflare-dns.com/dns-query"),
     ("2001:4860:4860::8844", "https://dns.google/dns-query"),
     ("2001:4860:4860::8888", "https://dns.google/dns-query"),
-    ("2606:4700:4700::1001", "https://cloudflare-dns.com/dns-query"),
-    ("2606:4700:4700::1111", "https://cloudflare-dns.com/dns-query"),
+    (
+        "2606:4700:4700::1001",
+        "https://cloudflare-dns.com/dns-query",
+    ),
+    (
+        "2606:4700:4700::1111",
+        "https://cloudflare-dns.com/dns-query",
+    ),
     ("2620:fe::9", "https://dns.quad9.net/dns-query"),
     ("2620:fe::fe", "https://dns.quad9.net/dns-query"),
 ];
@@ -873,12 +1203,18 @@ impl SimulationBackend {
                 "fe80::1".into(),
             ],
             gateway: "192.168.1.1".into(),
+            gateway_v6: "fe80::1".into(),
             has_v4: true,
             has_v6: true,
+            has_v6_route: true,
             source_v4: "static".into(),
             source_v6: "dhcp".into(),
             dhcp_v4: vec!["192.168.1.1".into()],
             dhcp_v6: vec![],
+            kind: "physical".into(),
+            role: "wifi".into(),
+            manageable: true,
+            virtual_adapter: false,
         }];
         let doh_entries = SIM_BUILTIN_DOH
             .iter()
@@ -894,7 +1230,10 @@ impl SimulationBackend {
                 adapters,
                 doh_entries,
                 doh_mode: "enabled".into(),
-                smhnr: SmhnrState { exists: false, value: 0 },
+                smhnr: SmhnrState {
+                    exists: false,
+                    value: 0,
+                },
             }),
         }
     }
@@ -937,7 +1276,11 @@ impl SystemBackend for SimulationBackend {
             });
         }
         let mut registered = Vec::new();
-        for (addr, tpl) in provider.all_servers().into_iter().map(|ip| (ip, provider.doh_url)) {
+        for (addr, tpl) in provider
+            .all_servers()
+            .into_iter()
+            .map(|ip| (ip, provider.doh_url))
+        {
             if let Some(e) = inner.doh_entries.iter_mut().find(|e| e.server == addr) {
                 e.template = tpl.to_string();
                 e.allow_fallback = !strict;
@@ -952,7 +1295,11 @@ impl SystemBackend for SimulationBackend {
             }
             registered.push(addr.to_string());
         }
-        inner.doh_mode = if strict { "auto".into() } else { "enabled".into() };
+        inner.doh_mode = if strict {
+            "auto".into()
+        } else {
+            "enabled".into()
+        };
         let mut adapters_result = Vec::new();
         for a in inner.adapters.iter_mut() {
             let mut v4 = false;
@@ -977,7 +1324,7 @@ impl SystemBackend for SimulationBackend {
         })
     }
 
-    fn apply_local_dns(&self) -> Result<ApplyResult, String> {
+    fn apply_local_dns(&self, ipv6_ready: bool) -> Result<ApplyResult, String> {
         let mut inner = self.inner.lock();
         if inner.adapters.is_empty() {
             return Ok(ApplyResult {
@@ -987,6 +1334,7 @@ impl SystemBackend for SimulationBackend {
             });
         }
         let mut adapters_result = Vec::new();
+        let mut skipped_v6 = false;
         for a in inner.adapters.iter_mut() {
             let mut v4 = false;
             let mut v6 = false;
@@ -994,9 +1342,14 @@ impl SystemBackend for SimulationBackend {
                 a.ipv4 = vec!["127.0.0.1".into()];
                 v4 = true;
             }
-            if a.has_v6 {
+            if a.has_v6 && ipv6_ready {
                 a.ipv6 = vec!["::1".into()];
                 v6 = true;
+            } else if a.has_v6 && !ipv6_ready {
+                if a.ipv6.iter().any(|ip| ip == "::1") {
+                    a.ipv6.retain(|ip| ip != "::1");
+                }
+                skipped_v6 = true;
             }
             adapters_result.push(json!({ "index": a.index, "name": a.name, "v4": v4, "v6": v6, "error": Value::Null }));
         }
@@ -1004,24 +1357,43 @@ impl SystemBackend for SimulationBackend {
             ok: true,
             error: None,
             adapters: adapters_result,
-            warnings: vec![],
+            warnings: if skipped_v6 {
+                vec!["IPV6_LOCAL_DNS_NOT_CONFIGURED".into()]
+            } else {
+                vec![]
+            },
             doh_registered: vec![],
             global_mode: None,
         })
     }
 
-    fn restore(&self, snapshot: &Value, managed_servers: &[String], global_mode: &str) -> Result<RestoreResult, String> {
+    fn restore(
+        &self,
+        snapshot: &Value,
+        managed_servers: &[String],
+        global_mode: &str,
+    ) -> Result<RestoreResult, String> {
         let mut inner = self.inner.lock();
         let mut adapters_result = Vec::new();
         let mut handled: std::collections::HashSet<i32> = std::collections::HashSet::new();
 
-        for item in snapshot.get("adapters").map(|v| as_list(Some(v))).unwrap_or_default() {
+        for item in snapshot
+            .get("adapters")
+            .map(|v| as_list(Some(v)))
+            .unwrap_or_default()
+        {
             let Some(s) = item.as_object() else { continue };
             let idx = get_any(s, &["index"]).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let old_v4 = list_of_strings(get_any(s, &["old_v4"]));
             let old_v6 = list_of_strings(get_any(s, &["old_v6"]));
-            let src4 = get_any(s, &["source_v4"]).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let src6 = get_any(s, &["source_v6"]).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let src4 = get_any(s, &["source_v4"])
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let src6 = get_any(s, &["source_v6"])
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             handled.insert(idx);
             if let Some(a) = inner.adapters.iter_mut().find(|a| a.index == idx) {
                 let reset4 = src4 == "dhcp" || (src4.is_empty() && old_v4.is_empty());
@@ -1037,7 +1409,8 @@ impl SystemBackend for SimulationBackend {
             .iter()
             .filter(|a| !handled.contains(&a.index))
             .filter(|a| {
-                a.ipv4.iter().any(|ip| managed_servers.contains(ip)) || a.ipv6.iter().any(|ip| managed_servers.contains(ip))
+                a.ipv4.iter().any(|ip| managed_servers.contains(ip))
+                    || a.ipv6.iter().any(|ip| managed_servers.contains(ip))
             })
             .map(|a| (a.index, a.name.clone()))
             .collect();
@@ -1046,15 +1419,25 @@ impl SystemBackend for SimulationBackend {
                 a.ipv4 = a.dhcp_v4.clone();
                 a.ipv6 = a.dhcp_v6.clone();
             }
-            adapters_result.push(json!({ "index": idx, "name": name, "action": "reset", "error": Value::Null }));
+            adapters_result.push(
+                json!({ "index": idx, "name": name, "action": "reset", "error": Value::Null }),
+            );
         }
 
         let mut doh_restored = Vec::new();
         let mut doh_removed = Vec::new();
-        let doh_available = snapshot.get("doh_entries").map(|v| v.is_array()).unwrap_or(false);
+        let doh_available = snapshot
+            .get("doh_entries")
+            .map(|v| v.is_array())
+            .unwrap_or(false);
         if doh_available {
             let mut orig: Vec<DohEntry> = Vec::new();
-            for item in snapshot.get("doh_entries").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+            for item in snapshot
+                .get("doh_entries")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+            {
                 let Some(o) = item.as_object() else { continue };
                 let server = value_to_string(get_any(o, &["server"]));
                 if server.trim().is_empty() {
@@ -1063,15 +1446,25 @@ impl SystemBackend for SimulationBackend {
                 orig.push(DohEntry {
                     server,
                     template: value_to_string(get_any(o, &["template"])),
-                    allow_fallback: get_any(o, &["allow_fallback"]).and_then(|v| v.as_bool()).unwrap_or(false),
-                    auto_upgrade: get_any(o, &["auto_upgrade"]).and_then(|v| v.as_bool()).unwrap_or(false),
+                    allow_fallback: get_any(o, &["allow_fallback"])
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    auto_upgrade: get_any(o, &["auto_upgrade"])
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
                 });
             }
-            let touched: Vec<String> = snapshot.get("touched_doh_servers").map(|v| list_of_strings(Some(v))).unwrap_or_default();
+            let touched: Vec<String> = snapshot
+                .get("touched_doh_servers")
+                .map(|v| list_of_strings(Some(v)))
+                .unwrap_or_default();
             let mut kept = Vec::new();
             for cur in inner.doh_entries.drain(..) {
                 if let Some(o) = orig.iter().find(|o| o.server == cur.server) {
-                    if o.template != cur.template || o.allow_fallback != cur.allow_fallback || o.auto_upgrade != cur.auto_upgrade {
+                    if o.template != cur.template
+                        || o.allow_fallback != cur.allow_fallback
+                        || o.auto_upgrade != cur.auto_upgrade
+                    {
                         doh_restored.push(cur.server.clone());
                     }
                     kept.push(o.clone());
@@ -1100,7 +1493,11 @@ impl SystemBackend for SimulationBackend {
         })
     }
 
-    fn reset_auto(&self, snapshot: Option<&Value>, touched_doh: &[String]) -> Result<RestoreResult, String> {
+    fn reset_auto(
+        &self,
+        snapshot: Option<&Value>,
+        touched_doh: &[String],
+    ) -> Result<RestoreResult, String> {
         let mut inner = self.inner.lock();
         let mut adapters_result = Vec::new();
         for a in inner.adapters.iter_mut() {
@@ -1110,11 +1507,18 @@ impl SystemBackend for SimulationBackend {
         }
         let mut doh_restored = Vec::new();
         let mut doh_removed = Vec::new();
-        let doh_available = snapshot.map(|s| s.get("doh_entries").map(|v| v.is_array()).unwrap_or(false)).unwrap_or(false);
+        let doh_available = snapshot
+            .map(|s| s.get("doh_entries").map(|v| v.is_array()).unwrap_or(false))
+            .unwrap_or(false);
         if doh_available {
             let snap = snapshot.unwrap();
             let mut orig: Vec<DohEntry> = Vec::new();
-            for item in snap.get("doh_entries").and_then(|v| v.as_array()).cloned().unwrap_or_default() {
+            for item in snap
+                .get("doh_entries")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default()
+            {
                 let Some(o) = item.as_object() else { continue };
                 let server = value_to_string(get_any(o, &["server"]));
                 if server.trim().is_empty() {
@@ -1123,14 +1527,21 @@ impl SystemBackend for SimulationBackend {
                 orig.push(DohEntry {
                     server,
                     template: value_to_string(get_any(o, &["template"])),
-                    allow_fallback: get_any(o, &["allow_fallback"]).and_then(|v| v.as_bool()).unwrap_or(false),
-                    auto_upgrade: get_any(o, &["auto_upgrade"]).and_then(|v| v.as_bool()).unwrap_or(false),
+                    allow_fallback: get_any(o, &["allow_fallback"])
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    auto_upgrade: get_any(o, &["auto_upgrade"])
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
                 });
             }
             let mut kept = Vec::new();
             for cur in inner.doh_entries.drain(..) {
                 if let Some(o) = orig.iter().find(|o| o.server == cur.server) {
-                    if o.template != cur.template || o.allow_fallback != cur.allow_fallback || o.auto_upgrade != cur.auto_upgrade {
+                    if o.template != cur.template
+                        || o.allow_fallback != cur.allow_fallback
+                        || o.auto_upgrade != cur.auto_upgrade
+                    {
                         doh_restored.push(cur.server.clone());
                     }
                     kept.push(o.clone());
@@ -1152,7 +1563,9 @@ impl SystemBackend for SimulationBackend {
             let mut kept = Vec::new();
             for cur in inner.doh_entries.drain(..) {
                 if let Some(p) = crate::providers::provider_by_server_ip(&cur.server) {
-                    if crate::providers::normalize_doh_url(&cur.template) == crate::providers::normalize_doh_url(p.doh_url) {
+                    if crate::providers::normalize_doh_url(&cur.template)
+                        == crate::providers::normalize_doh_url(p.doh_url)
+                    {
                         if p.is_windows_builtin() {
                             let mut e = cur;
                             if e.auto_upgrade || e.allow_fallback {
@@ -1195,7 +1608,10 @@ impl SystemBackend for SimulationBackend {
         let tested_at = now_iso();
         let mut results = Map::new();
         for (idx, p) in providers.iter().enumerate() {
-            let latency = SIM_LATENCIES.iter().find(|(id, _)| *id == p.id).map(|(_, v)| *v);
+            let latency = SIM_LATENCIES
+                .iter()
+                .find(|(id, _)| *id == p.id)
+                .map(|(_, v)| *v);
             match latency {
                 Some(ms) => {
                     let samples = round1(ms + 2.1);
@@ -1244,9 +1660,150 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+/// 轻量级网络指纹：直接调用 Windows 原生 API（GetAdaptersAddresses + GetBestRoute2），
+/// 不启动 PowerShell，用于每 2 秒轮询网卡、DNS、网关和默认出口接口是否变化。
+#[cfg(windows)]
+pub fn network_fingerprint() -> Result<String, String> {
+    use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
+        GAA_FLAG_SKIP_MULTICAST, GET_ADAPTERS_ADDRESSES_FLAGS, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR};
+
+    unsafe fn pwstr_text(p: windows::core::PWSTR) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        let ptr = p.0;
+        let mut len = 0usize;
+        while *ptr.add(len) != 0 && len < 512 {
+            len += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len))
+    }
+
+    unsafe fn sockaddr_ip(sa: *const SOCKADDR) -> Option<String> {
+        if sa.is_null() {
+            return None;
+        }
+        let family = std::ptr::read_unaligned(sa as *const u16);
+        if family == AF_INET.0 {
+            let p = &*(sa as *const windows::Win32::Networking::WinSock::SOCKADDR_IN);
+            let raw = std::ptr::read_unaligned(std::ptr::addr_of!(p.sin_addr.S_un.S_addr));
+            Some(std::net::Ipv4Addr::from(raw.to_ne_bytes()).to_string())
+        } else if family == AF_INET6.0 {
+            let p = &*(sa as *const windows::Win32::Networking::WinSock::SOCKADDR_IN6);
+            Some(std::net::Ipv6Addr::from(p.sin6_addr.u.Byte).to_string())
+        } else {
+            None
+        }
+    }
+
+    let flags = GET_ADAPTERS_ADDRESSES_FLAGS(
+        GAA_FLAG_SKIP_ANYCAST.0 | GAA_FLAG_SKIP_MULTICAST.0 | GAA_FLAG_INCLUDE_GATEWAYS.0,
+    );
+    let mut size: u32 = 32 * 1024;
+    // 用 u64 数组保证缓冲区至少有 8 字节对齐，避免把字节缓冲强转成结构体指针时的对齐问题。
+    let mut buf: Vec<u64> = Vec::new();
+    let mut ok = false;
+    for _ in 0..4 {
+        buf.resize(((size as usize) + 7) / 8, 0);
+        let ret = unsafe {
+            GetAdaptersAddresses(
+                AF_UNSPEC.0 as u32,
+                flags,
+                None,
+                Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+                &mut size,
+            )
+        };
+        if ret == 0 {
+            ok = true;
+            break;
+        }
+        if ret == ERROR_BUFFER_OVERFLOW.0 && size > 0 {
+            continue;
+        }
+        return Err(format!("读取网络适配器信息失败（Windows 错误 {}）", ret));
+    }
+    if !ok {
+        return Err("读取网络适配器信息失败：缓冲区大小不足".into());
+    }
+    let mut lines: Vec<String> = Vec::new();
+    unsafe {
+        let mut p = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !p.is_null() {
+            let a = &*p;
+            let if_index = a.Anonymous1.Anonymous.IfIndex;
+            // 24 = IF_TYPE_SOFTWARE_LOOPBACK，跳过回环
+            if a.OperStatus == IfOperStatusUp && a.IfType != 24 {
+                let mut dns: Vec<String> = Vec::new();
+                let mut q = a.FirstDnsServerAddress;
+                while !q.is_null() {
+                    let row = &*q;
+                    if let Some(ip) = sockaddr_ip(row.Address.lpSockaddr) {
+                        dns.push(ip);
+                    }
+                    q = row.Next;
+                }
+                dns.sort();
+                let mut ips: Vec<String> = Vec::new();
+                let mut u = a.FirstUnicastAddress;
+                while !u.is_null() {
+                    let row = &*u;
+                    if let Some(ip) = sockaddr_ip(row.Address.lpSockaddr) {
+                        ips.push(ip);
+                    }
+                    u = row.Next;
+                }
+                ips.sort();
+                let mut gws: Vec<String> = Vec::new();
+                let mut g = a.FirstGatewayAddress;
+                while !g.is_null() {
+                    let row = &*g;
+                    if let Some(ip) = sockaddr_ip(row.Address.lpSockaddr) {
+                        gws.push(ip);
+                    }
+                    g = row.Next;
+                }
+                gws.sort();
+                let name = pwstr_text(a.FriendlyName);
+                let desc = pwstr_text(a.Description);
+                lines.push(format!(
+                    "adapter|idx={}|type={}|status={}|name={}|desc={}|ip={}|dns={}|gw={}",
+                    if_index,
+                    a.IfType,
+                    a.OperStatus.0,
+                    name,
+                    desc,
+                    ips.join(","),
+                    dns.join(","),
+                    gws.join(",")
+                ));
+            }
+            p = a.Next;
+        }
+    }
+    lines.sort();
+    for target in ["1.1.1.1", "2606:4700:4700::1111"] {
+        let if_idx = crate::proxy::best_route_interface(target).unwrap_or(0);
+        lines.push(format!("route|{}|{}", target, if_idx));
+    }
+    Ok(lines.join("\n"))
+}
+
+#[cfg(not(windows))]
+pub fn network_fingerprint() -> Result<String, String> {
+    Err("当前系统不支持 Windows 网络适配器监控".into())
+}
+
 /// 根据参数与环境变量选择后端。
 pub fn make_backend(simulate: bool) -> Box<dyn SystemBackend> {
-    let env_sim = std::env::var("DNSSHIELD_SIMULATE").map(|v| v.trim() == "1").unwrap_or(false);
+    let env_sim = std::env::var("DNSSHIELD_SIMULATE")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false);
     if simulate || env_sim {
         Box::new(SimulationBackend::new())
     } else {
@@ -1255,16 +1812,103 @@ pub fn make_backend(simulate: bool) -> Box<dyn SystemBackend> {
 }
 #[cfg(test)]
 mod global_doh_parse_tests {
-    use super::parse_global_doh_text;
+    use super::{infer_adapter_meta, normalize_raw_snapshot, parse_global_doh_text};
+    use serde_json::json;
+
+    #[test]
+    fn classifies_physical_and_virtual_adapters() {
+        let wifi = infer_adapter_meta("WLAN", "Intel Wi-Fi 6E", "Native 802.11", "", "", None);
+        assert_eq!(wifi, ("physical".into(), "wifi".into(), true));
+        let eth = infer_adapter_meta("以太网", "Realtek PCIe GbE", "802.3", "", "", None);
+        assert_eq!(eth, ("physical".into(), "ethernet".into(), true));
+
+        for (name, desc, media, role) in [
+            ("Mihomo", "Mihomo Tunnel", "", "tun"),
+            ("Clash", "Clash TUN", "", "tun"),
+            ("WireGuard Tunnel", "WireGuard Tunnel", "", "vpn"),
+            (
+                "vEthernet (WSL)",
+                "Hyper-V Virtual Ethernet Adapter",
+                "802.3",
+                "wsl",
+            ),
+            (
+                "VMware Network Adapter VMnet8",
+                "VMware Virtual Ethernet Adapter",
+                "802.3",
+                "vm",
+            ),
+            (
+                "蓝牙网络连接",
+                "Bluetooth Device (Personal Area Network)",
+                "802.3",
+                "bluetooth",
+            ),
+        ] {
+            let got = infer_adapter_meta(name, desc, media, "", "", None);
+            assert_eq!(got.2, false, "{} should not be manageable", name);
+            assert_eq!(got.1, role, "{} role mismatch", name);
+        }
+    }
+
+    #[test]
+    fn snapshot_classifies_old_and_new_adapters() {
+        let data = json!({
+            "Adapters": [
+                {
+                    "Index": 6, "Name": "WLAN", "Description": "Intel Wi-Fi", "Media": "Native 802.11",
+                    "IPv4": ["127.0.0.1"], "IPv6": [], "IPs": ["192.168.3.1"], "HasV6Route": false
+                },
+                {
+                    "Index": 20, "Name": "Mihomo", "Description": "Mihomo Tunnel", "Media": "",
+                    "Kind": "vpn", "Role": "tun", "Manageable": true, "Virtual": true,
+                    "IPv4": ["198.18.0.2"], "IPv6": [], "IPs": ["198.18.0.2"], "HasV6Route": false
+                }
+            ]
+        });
+        let live = normalize_raw_snapshot(&data);
+        assert_eq!(live.adapters.len(), 2);
+        assert!(live.adapters[0].manageable);
+        assert_eq!(live.adapters[0].role, "wifi");
+        // 即使脚本字段误标 Manageable=true，VPN/TUN 也必须强制不可管理。
+        assert!(!live.adapters[1].manageable);
+        assert_eq!(live.adapters[1].role, "tun");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_fingerprint_live_is_available() {
+        let fp = super::network_fingerprint().expect("network fingerprint should work on Windows");
+        assert!(fp.contains("route|1.1.1.1|"));
+        assert!(fp.contains("route|2606:4700:4700::1111|"));
+    }
 
     #[test]
     fn parses_netsh_show_global_variants() {
-        assert_eq!(parse_global_doh_text("    DoH settings                : enabled\r\n"), "enabled");
-        assert_eq!(parse_global_doh_text("    DoH settings                : disabled\r\n"), "disabled");
-        assert_eq!(parse_global_doh_text("    DoH settings                : auto\r\n"), "auto");
-        assert_eq!(parse_global_doh_text("Global DoH settings\r\n    DoH 设置 : auto\r\n"), "auto");
-        assert_eq!(parse_global_doh_text("    DoH 设置                    : enabled\r\n"), "enabled");
-        assert_eq!(parse_global_doh_text("    DoH settings                : unknown\r\n"), "unknown");
+        assert_eq!(
+            parse_global_doh_text("    DoH settings                : enabled\r\n"),
+            "enabled"
+        );
+        assert_eq!(
+            parse_global_doh_text("    DoH settings                : disabled\r\n"),
+            "disabled"
+        );
+        assert_eq!(
+            parse_global_doh_text("    DoH settings                : auto\r\n"),
+            "auto"
+        );
+        assert_eq!(
+            parse_global_doh_text("Global DoH settings\r\n    DoH 设置 : auto\r\n"),
+            "auto"
+        );
+        assert_eq!(
+            parse_global_doh_text("    DoH 设置                    : enabled\r\n"),
+            "enabled"
+        );
+        assert_eq!(
+            parse_global_doh_text("    DoH settings                : unknown\r\n"),
+            "unknown"
+        );
         assert_eq!(parse_global_doh_text("无关输出"), "unknown");
     }
 }

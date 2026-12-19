@@ -1,16 +1,53 @@
 //! 内嵌 Windows PowerShell 脚本模板（快照 / 应用 / 本地 DNS 模式 / 恢复 / 重置为 DHCP）。
 //! 通过 `__PAYLOAD__` 占位符注入 JSON 参数；脚本输出单行压缩 JSON。
 
+/// 按网卡类型与用途分类，只有物理 Wi-Fi / 以太网允许自动修改 DNS；
+/// Clash / Mihomo / WireGuard / OpenVPN / Tailscale / Hyper-V / WSL / VMware / 蓝牙等默认不改。
+pub const ADAPTER_HELPERS: &str = r##"
+function Get-DnsShieldAdapterClass {
+  param($a)
+  $name = [string]$a.Name
+  $desc = [string]$a.InterfaceDescription
+  $text = ($name + ' ' + $desc).ToLowerInvariant()
+  $media = [string]$a.MediaType
+  $phys = [string]$a.PhysicalMediaType
+  $kind = 'virtual'; $role = 'unknown'; $manageable = $false
+  if ($text -match 'loopback|teredo|isatap|ip-https|pseudo|wan miniport') {
+    $kind = 'system'; $role = 'pseudo'
+  } elseif ($text -match 'clash|mihomo|sing-box|singbox|wintun|wireguard|meta tunnel|utun|openvpn|ovpn|tap-windows|tap adapter|tailscale|zerotier|anyconnect|globalprotect|fortinet|fortissl|sangfor|easyconnect|pulse secure|softether|neorouter|radmin|\bvpn\b') {
+    $kind = 'vpn'
+    if ($text -match 'clash|mihomo|sing-box|singbox|wintun|meta tunnel|utun') { $role = 'tun' } else { $role = 'vpn' }
+  } elseif ($text -match 'bluetooth' -or $phys -match 'bluetooth') {
+    $kind = 'virtual'; $role = 'bluetooth'
+  } elseif ($text -match 'hyper-v|vethernet|wsl|docker|vmware|vmnet|virtualbox|vbox|qemu|virbr') {
+    if ($text -match 'wsl') { $role = 'wsl' } elseif ($text -match 'hyper-v|vethernet') { $role = 'hyperv' } else { $role = 'vm' }
+    $kind = 'virtual'
+  } elseif ([bool]$a.Virtual) {
+    $kind = 'virtual'; $role = 'virtual'
+  } elseif ($media -match '802\.11|wireless' -or $phys -match '802\.11|wireless' -or [int]$a.NdisPhysicalMedium -eq 9) {
+    $kind = 'physical'; $role = 'wifi'; $manageable = $true
+  } elseif ($media -match '802\.3|ethernet' -or $phys -match '802\.3|ethernet' -or [int]$a.NdisPhysicalMedium -eq 14) {
+    $kind = 'physical'; $role = 'ethernet'; $manageable = $true
+  }
+  [pscustomobject]@{ Kind = $kind; Role = $role; Manageable = [bool]$manageable }
+}
+"##;
+
 pub const SNAPSHOT_SCRIPT: &str = r##"
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
+__ADAPTER_HELPERS__
 $adapters = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Loopback|Teredo|IP-HTTPS|Pseudo|WAN Miniport' } | ForEach-Object {
   $a = $_
+  $cls = Get-DnsShieldAdapterClass $a
   $v4 = @(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 | ForEach-Object { $_.ServerAddresses })
   $v6 = @(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv6 | ForEach-Object { $_.ServerAddresses })
   $ips = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '::1' } | ForEach-Object { $_.IPAddress })
   $gw = @(Get-NetRoute -InterfaceIndex $a.ifIndex -DestinationPrefix '0.0.0.0/0' | ForEach-Object { $_.NextHop }) | Select-Object -First 1
+  $routes6 = @(Get-NetRoute -InterfaceIndex $a.ifIndex -DestinationPrefix '::/0' -ErrorAction SilentlyContinue)
+  $gw6 = @($routes6 | ForEach-Object { $_.NextHop }) | Select-Object -First 1
+  $hasV6Route = @($routes6).Count -gt 0
   $guid = [string]$a.InterfaceGuid
   $ns4 = ''; $dh4 = ''; $ns6 = ''; $dh6 = ''
   if ($guid) {
@@ -25,7 +62,7 @@ $adapters = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Interfa
   $src6 = if ($ns6.Trim()) { 'static' } else { 'dhcp' }
   $dhcp4 = @($dh4 -split '[,\s]+' | Where-Object { $_ })
   $dhcp6 = @($dh6 -split '[,\s]+' | Where-Object { $_ })
-  [pscustomobject]@{ Index = [int]$a.ifIndex; Name = [string]$a.Name; Description = [string]$a.InterfaceDescription; Media = [string]$a.MediaType; IPv4 = @($v4); IPv6 = @($v6); IPs = @($ips); Gateway = [string]$gw; SourceV4 = $src4; SourceV6 = $src6; DhcpV4 = @($dhcp4); DhcpV6 = @($dhcp6) }
+  [pscustomobject]@{ Index = [int]$a.ifIndex; Name = [string]$a.Name; Description = [string]$a.InterfaceDescription; Media = [string]$a.MediaType; Kind = [string]$cls.Kind; Role = [string]$cls.Role; Manageable = [bool]$cls.Manageable; Virtual = [bool]($cls.Kind -ne 'physical'); IPv4 = @($v4); IPv6 = @($v6); IPs = @($ips); Gateway = [string]$gw; GatewayV6 = [string]$gw6; HasV6Route = [bool]$hasV6Route; SourceV4 = $src4; SourceV6 = $src6; DhcpV4 = @($dhcp4); DhcpV6 = @($dhcp6) }
 })
 $doh = @(Get-DnsClientDohServerAddress | ForEach-Object { [pscustomobject]@{ ServerAddress = [string]$_.ServerAddress; DohTemplate = [string]$_.DohTemplate; AllowFallbackToUdp = [bool]$_.AllowFallbackToUdp; AutoUpgrade = [bool]$_.AutoUpgrade } })
 $result = [pscustomobject]@{ Adapters = @($adapters); DohEntries = @($doh) }
@@ -37,6 +74,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
+__ADAPTER_HELPERS__
 $payload = ConvertFrom-Json @'
 __PAYLOAD__
 '@
@@ -63,7 +101,12 @@ function Undo-Changes {
 }
 
 try {
-  $targets = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Loopback|Teredo|IP-HTTPS|Pseudo|WAN Miniport' })
+  $allTargets = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Loopback|Teredo|IP-HTTPS|Pseudo|WAN Miniport' })
+  $targets = @()
+  foreach ($a in $allTargets) {
+    $cls = Get-DnsShieldAdapterClass $a
+    if ([bool]$cls.Manageable) { $targets += $a }
+  }
   $plan = @()
   foreach ($a in $targets) {
     $ips = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '::1' } | ForEach-Object { [string]$_.IPAddress })
@@ -83,7 +126,7 @@ try {
       $plan += [pscustomobject]@{ Index = [int]$a.ifIndex; Name = [string]$a.Name; HasV4 = [bool]$hasV4; HasV6 = [bool]$hasV6; OldV4 = @($old4); OldV6 = @($old6); SourceV4 = $src4; SourceV6 = $src6 }
     }
   }
-  if ($plan.Count -eq 0) { throw 'NO_ACTIVE_ADAPTER' }
+  if ($plan.Count -eq 0) { throw 'NO_MANAGEABLE_ADAPTER' }
 
   $allowFallback = -not [bool]$payload.strict
   foreach ($e in @($payload.doh)) {
@@ -153,6 +196,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
+__ADAPTER_HELPERS__
 $payload = ConvertFrom-Json @'
 __PAYLOAD__
 '@
@@ -178,7 +222,12 @@ function Undo-Changes {
 }
 
 try {
-  $targets = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Loopback|Teredo|IP-HTTPS|Pseudo|WAN Miniport' })
+  $allTargets = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -notmatch 'Loopback|Teredo|IP-HTTPS|Pseudo|WAN Miniport' })
+  $targets = @()
+  foreach ($a in $allTargets) {
+    $cls = Get-DnsShieldAdapterClass $a
+    if ([bool]$cls.Manageable) { $targets += $a }
+  }
   $plan = @()
   foreach ($a in $targets) {
     $ips = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -ErrorAction SilentlyContinue | Where-Object { $_.AddressState -eq 'Preferred' -and $_.IPAddress -ne '127.0.0.1' -and $_.IPAddress -ne '::1' } | ForEach-Object { [string]$_.IPAddress })
@@ -198,7 +247,12 @@ try {
       $plan += [pscustomobject]@{ Index = [int]$a.ifIndex; Name = [string]$a.Name; HasV4 = [bool]$hasV4; HasV6 = [bool]$hasV6; OldV4 = @($old4); OldV6 = @($old6); SourceV4 = $src4; SourceV6 = $src6 }
     }
   }
-  if ($plan.Count -eq 0) { throw 'NO_ACTIVE_ADAPTER' }
+  if ($plan.Count -eq 0) { throw 'NO_MANAGEABLE_ADAPTER' }
+  $wantV6 = @($payload.servers_v6).Count -gt 0
+  $hasV6Targets = @($plan | Where-Object { $_.HasV6 }).Count -gt 0
+  if ($hasV6Targets -and -not $wantV6) {
+    $result.warnings += 'IPV6_LOCAL_DNS_NOT_CONFIGURED'
+  }
 
   $fatal = @()
   foreach ($t in $plan) {
@@ -210,7 +264,21 @@ try {
         Set-DnsClientServerAddress -InputObject $inst4 -ServerAddresses @($payload.servers_v4) -ErrorAction Stop | Out-Null
         $entry.v4 = $true
       }
-      if ($t.HasV6 -and @($payload.servers_v6).Count -gt 0) {
+      $setV6 = $t.HasV6 -and $wantV6
+      if ($t.HasV6 -and -not $wantV6) {
+        $inst6 = Get-DnsClientServerAddress -InterfaceIndex $t.Index -AddressFamily IPv6 -ErrorAction SilentlyContinue | Select-Object -First 1
+        $cur6 = @()
+        if ($inst6) { $cur6 = @($inst6.ServerAddresses) }
+        if ($cur6 -contains '::1') {
+          try {
+            Set-DnsClientServerAddress -InputObject $inst6 -ResetServerAddresses -ErrorAction Stop | Out-Null
+            $result.warnings += ("{0} (IPv6): IPv6 本地监听未就绪，已清除失效的 ::1 并恢复自动 DNS" -f $t.Name)
+          } catch {
+            $result.warnings += ("{0} (IPv6): IPv6 本地监听未就绪，且无法清除失效的 ::1: {1}" -f $t.Name, $_.Exception.Message)
+          }
+        }
+      }
+      if ($setV6) {
         $inst6 = Get-DnsClientServerAddress -InterfaceIndex $t.Index -AddressFamily IPv6 -ErrorAction Stop | Select-Object -First 1
         Set-DnsClientServerAddress -InputObject $inst6 -ServerAddresses @($payload.servers_v6) -ErrorAction Stop | Out-Null
         $entry.v6 = $true
@@ -219,8 +287,8 @@ try {
       $entry.error = [string]$_.Exception.Message
     }
     if ($t.HasV4 -and -not $entry.v4) { $fatal += ("{0}: {1}" -f $t.Name, $entry.error) }
-    elseif (-not $t.HasV4 -and $t.HasV6 -and -not $entry.v6) { $fatal += ("{0}: {1}" -f $t.Name, $entry.error) }
-    elseif ($t.HasV6 -and -not $entry.v6) { $result.warnings += ("{0} (IPv6): {1}" -f $t.Name, $entry.error) }
+    elseif (-not $t.HasV4 -and $t.HasV6 -and $wantV6 -and -not $entry.v6) { $fatal += ("{0}: {1}" -f $t.Name, $entry.error) }
+    elseif ($t.HasV6 -and $wantV6 -and -not $entry.v6) { $result.warnings += ("{0} (IPv6): {1}" -f $t.Name, $entry.error) }
     $result.adapters += [pscustomobject]$entry
   }
   if ($fatal.Count -gt 0) { throw ('SET_DNS_FAILED: ' + ($fatal -join '; ')) }
@@ -291,6 +359,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
+{helper}
 $payload = ConvertFrom-Json @'
 __PAYLOAD__
 '@
@@ -338,6 +407,11 @@ try {{
     $idx = [int]$s.index
     $adapter = Get-NetAdapter -InterfaceIndex $idx -ErrorAction SilentlyContinue
     if ($null -eq $adapter) {{ $result.warnings += ("adapter {{0}} no longer exists" -f $idx); continue }}
+    $cls = Get-DnsShieldAdapterClass $adapter
+    if (-not [bool]$cls.Manageable) {{
+      $result.warnings += ("已跳过未受管理网卡 {{0}}（{{1}}）：不会修改它的 DNS" -f $adapter.Name, $cls.Role)
+      continue
+    }}
     $entry = @{{ index = $idx; name = [string]$adapter.Name; action = 'restored'; error = $null }}
     try {{
       Set-FamilyTo -Index $idx -Family 2 -Old $s.old_v4 -Source ([string]$s.source_v4)
@@ -354,6 +428,8 @@ try {{
   foreach ($a in $targets) {{
     $idx = [int]$a.ifIndex
     if ($snapMap.ContainsKey($idx)) {{ continue }}
+    $cls = Get-DnsShieldAdapterClass $a
+    if (-not [bool]$cls.Manageable) {{ continue }}
     $v4 = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object {{ $_.ServerAddresses }})
     $v6 = @(Get-DnsClientServerAddress -InterfaceIndex $idx -AddressFamily IPv6 -ErrorAction SilentlyContinue | ForEach-Object {{ $_.ServerAddresses }})
     $touched = (@($v4 | Where-Object {{ $managed -contains $_ }}).Count -gt 0) -or (@($v6 | Where-Object {{ $managed -contains $_ }}).Count -gt 0)
@@ -383,6 +459,7 @@ try {{
 }}
 [Console]::Out.Write((ConvertTo-Json -InputObject $result -Depth 6 -Compress))
 "##,
+        helper = ADAPTER_HELPERS,
         doh_block = DOH_RESTORE_BLOCK
     )
 }
@@ -394,6 +471,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
+{helper}
 $payload = ConvertFrom-Json @'
 __PAYLOAD__
 '@
@@ -403,6 +481,11 @@ try {{
   $fatal = @()
   foreach ($a in $targets) {{
     $idx = [int]$a.ifIndex
+    $cls = Get-DnsShieldAdapterClass $a
+    if (-not [bool]$cls.Manageable) {{
+      $result.warnings += ("已跳过未受管理的虚拟/VPN 网卡 {{0}}（{{1}}），未修改它的 DNS" -f $a.Name, $cls.Role)
+      continue
+    }}
     $entry = @{{ index = $idx; name = [string]$a.Name; action = 'reset'; error = $null }}
     try {{
       foreach ($fam in @(2, 23)) {{
@@ -500,6 +583,7 @@ try {{
   $result.error = [string]$_.Exception.Message
 }}
 [Console]::Out.Write((ConvertTo-Json -InputObject $result -Depth 6 -Compress))
-"##
+"##,
+        helper = ADAPTER_HELPERS
     )
 }

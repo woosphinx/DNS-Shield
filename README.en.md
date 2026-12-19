@@ -1,62 +1,37 @@
-# DNS Shield — Encrypted DNS (DoH) and DNS Leak Testing for Windows 11
+# DNS Shield — Encrypted DNS for Windows, Made Simple
 
 [简体中文](README.md) | **English** | [Français](README.fr.md) | [Español](README.es.md) | [繁體中文（香港）](README.zh-TW.md)
 
-**Stop your ISP and public Wi-Fi from seeing where you go online. One switch locks down DNS lookups for your entire PC.**
+**One switch encrypts Windows DNS lookups. Set it up, verify it works, and get back online with one click if anything goes wrong.**
 
 ![DNS Shield main window](docs/screenshots/01-home.png)
 
 ---
 
-## What it does
+## What DNS Shield is
 
-DNS Shield fills in the last missing piece of your privacy setup: **DNS leaks**.
+DNS Shield does one thing: **it lets people who want encrypted DNS use it on Windows without fighting system settings, and tells them whether protection is actually working.**
 
-It's built for questions like these:
+Windows 11 has built-in encrypted DNS (DoH), but the settings are buried, each provider uses a different template URL, and you still have to deal with IPv4/IPv6, multiple adapters, and plaintext fallback. In mainland China, overseas resolvers such as Cloudflare and Google are often unreachable directly. DNS Shield puts those steps behind one switch, checks the result, and provides recovery.
 
-- **How do I enable encrypted DNS (DoH) on Windows 11?** The setting is buried several menus deep, and every provider uses a different template address.
-- **DNS leak test:** You've turned on encrypted DNS or a VPN, but are your lookups still slipping out through another adapter, your ISP, or your router?
-- **Clash Verge / v2rayN is running, so why is DNS still leaking?** How do you make Windows' own system-wide lookups go through your proxy and an encrypted overseas resolver?
-- **ISP DNS hijacking, DNS poisoning, or ads popping up on web pages:** How do you encrypt the address lookup itself and stop it being tampered with?
-- **Which public DNS is fastest?** AliDNS, Tencent DNSPod, 360, Google, or Cloudflare — which one should you actually use?
-- **Encrypted DNS broke my internet, or a hotel Wi-Fi login page won't open:** How do you restore your original DNS in one click?
-
-Every time you open a website, watch a video, or send a message, your PC first has to look up an address — turning a domain like `example.com` into an IP address. That's a **DNS query**.
-
-Traditional DNS queries are sent in **plaintext**, like a postcard. Which sites you visit, when, and how often can be read by anyone along the way, from your router to your ISP. Your ISP or a public Wi-Fi hotspot can also tamper with the answer — redirecting you to an ad page or returning a fake address.
-
-**Encrypted DNS (DoH, or DNS over HTTPS)** wraps those lookups in HTTPS, like putting the postcard in a sealed envelope. Browsers have supported it for years, but Windows system-level setup is hidden deep in settings, every provider has a different URL, one wrong character breaks your connection, and in mainland China services like Cloudflare and Google are often unreachable directly. Most people give up halfway.
-
-**DNS Shield turns all of that into flipping a single switch.**
-
-It configures Windows 11's built-in system-level encrypted DNS, tells you whether it's actually working and whether lookups are leaking anywhere else, and — when you're in mainland China — can forward DNS requests through your local proxy (Clash, v2rayN, and other common tools) to an encrypted overseas resolver. If something goes wrong, one button on the home page restores your original settings, so you never get stuck offline without knowing how to undo it.
+It is not an all-in-one DNS toolbox, not a VPN, and it does not encrypt web traffic. It does not hide your public IP and does not replace a proxy. It protects the address-lookup step: DNS queries are sent through the encrypted path you choose, and the app clearly tells you when queries may be going out in plaintext, bypassing protection, or cannot be verified.
 
 ---
 
 ## Problems it solves
 
-- **"I enabled encrypted DNS — is it actually working?"**
-  No guessing. The home page shows which DNS is active, whether queries are encrypted, and whether Windows might silently fall back to plaintext. Leak Check runs eight checks, including a real encrypted DNS query to prove the path works end to end.
-
-- **"I can't find or fill in the Windows 11 encrypted DNS settings."**
-  Pick a provider and hit Enable. DNS Shield registers the DoH template, sets IPv4 and IPv6 on every active adapter, blocks plaintext fallback, and disables Windows' multi-adapter querying in one go.
-
-- **"Cloudflare / Google encrypted DNS doesn't work from mainland China."**
-  The app detects whether your public IP is in mainland China. Pick an overseas provider there and it explains what to do: configure a local HTTP or SOCKS5 proxy first, then turn on Local DNS Forwarding. Windows sends lookups to DNS Shield on local port 53, and DNS Shield encrypts them and sends them through your proxy. You can see at a glance whether the upstream is reachable and whether traffic is going through the proxy.
-
-- **"After enabling encrypted DNS, hotel Wi-Fi login pages won't open / I lost internet."**
-  Captive portals at hotels, airports, and campuses rely on DNS hijacking to pop up their login page. DNS Shield keeps a recovery area on the home page with one-click Restore original DNS and Back to automatic (DHCP), plus manual `netsh` commands in case you need them.
-
-- **"Which provider should I choose, and which is fastest?"**
-  Ten encrypted DNS providers are built in (five domestic, five overseas). Run the speed test once and it measures each twice, keeps the fastest result, and recommends the best reachable server for your current network. You can also pick one manually — the app will just remind you that there's no speed-test evidence behind that choice.
+- **You don't want to study Windows DoH configuration.** Pick a provider and click Enable — template URLs, IPv4/IPv6 DNS on active adapters, and blocking plaintext fallback are handled at once.
+- **You enabled encrypted DNS but don't know if it works.** The home page shows four simple statuses: DNS encryption, DNS proxy, IPv6 DNS, and DNS leak check. Technical details stay under Advanced info.
+- **You want overseas encrypted DNS in mainland China.** Send system queries through an existing local HTTP / SOCKS5 proxy or a transparent proxy / TUN such as Clash, with smart routing between domestic and overseas domains.
+- **Encrypted DNS broke your connection.** “Back to automatic DNS” is always easy to find and takes priority over other operations, so getting online comes first and encryption second.
 
 ---
 
 ## Features
 
-### Five interface languages
+### Five interface languages, kept in sync
 
-Switch between 简体中文, 繁體中文（香港）, English, Français, and Español from the top-right menu. Your choice is remembered. No restart required — UI text and messages redraw in the selected language, while provider names stay as their official brands.
+Switch between 简体中文, 繁體中文（香港）, English, Français, and Español from the top-right menu. Your choice is remembered without restarting. UI text, leak-check reports, error messages, and READMEs are updated together; provider names keep their official brands.
 
 ### 10 encrypted DNS providers, domestic and overseas
 
@@ -68,72 +43,64 @@ Switch between 简体中文, 繁體中文（香港）, English, Français, and E
 | OneDNS Pure (ThreatBook) | AdGuard DNS |
 | AdGuard Private (Ningping) | OpenDNS |
 
-- Each entry lists its region, ad-blocking status, description, and test status.
-- One-click speed test, sorted by latency, with a recommendation for the fastest reachable node.
-- When a test fails, you get the actual reason (timeout, connection reset, certificate error, proxy unreachable…) and where to look, instead of a generic "failed".
+- One-click concurrent speed test, sorted by latency, recommending the fastest reachable provider for your current network.
+- Failures explain the actual cause (timeout, connection reset, certificate error, proxy unreachable) and where to look.
+- Manual selection is always available, with a reminder that no speed-test data supports that choice.
 
-### System-level encrypted DNS (Windows 11)
+### Windows native encrypted DNS (system-wide)
 
-- Uses Windows 11's native encrypted DNS support, so it covers every app, not just browsers.
-- Configures both IPv4 and IPv6 on all active network adapters.
-- Disables plaintext fallback (if the encrypted resolver is unreachable, you get an error instead of a silent leak).
-- Turns off Windows' Smart Multi-Homed Name Resolution to prevent queries escaping through another adapter.
-- Checks at startup whether your Windows build supports it and explains clearly if it doesn't.
+- Uses Windows 11 built-in encrypted DNS, covering every app rather than just browsers.
+- Configures IPv4 and IPv6 on active physical adapters.
+- Forces `AllowFallbackToUdp` off: when encrypted DNS fails, Windows returns an error instead of silently falling back to ISP plaintext DNS.
+- Disables Windows Smart Multi-Homed Name Resolution to reduce leaks through other adapters.
+- Checks at startup whether the system supports it and says so clearly instead of pretending protection is active.
 
-### Local DNS forwarding: use overseas encrypted DNS from mainland China
+### Local DNS forwarding and smart routing
 
-- Listens on `127.0.0.1:53` and `[::1]:53` (UDP and TCP), then forwards queries to your chosen overseas resolver over HTTPS.
-- Supports forwarding through a local **HTTP** or **SOCKS5** proxy, including username/password authentication.
-- Built-in local proxy scanner finds common Clash, v2rayN, and similar ports already running on your PC.
-- If the upstream can't be reached, it returns an error — it never silently falls back to plaintext.
-- Includes response caching and encrypted connection reuse to keep everyday lookups fast.
+- Listens on `127.0.0.1:53` and `[::1]:53` (UDP + TCP) and forwards queries to upstream over HTTPS.
+- Supports local **HTTP / SOCKS5** proxies (including username/password auth) and **transparent proxy / TUN** without a local port.
+- **Smart routing**: domestic domains go to a domestic DoH resolver directly, overseas domains go to an overseas DoH resolver; unknown domains can prefer domestic, prefer overseas, or prefer privacy (never sent to a domestic DNS resolver first).
+- Routing lists come from `Loyalsoldier/v2ray-rules-dat` and `Loyalsoldier/geoip`, with automatic and manual updates.
+- Built-in local proxy scanner fills in common Clash, v2rayN, and similar ports.
+- If the upstream, proxy, or TUN path fails, it returns `SERVFAIL` instead of silently using plaintext. On primary upstream failure it makes one encrypted emergency attempt with Alibaba DoH; if that also fails, it still returns `SERVFAIL`.
 
-### Leak Check: don't fool yourself
+### Leak check: three separate dimensions
 
-Leak Check verifies, item by item:
+Leak Check is split into **A. Local configuration**, **B. DNS path**, and **C. DNS egress**, each with one of four states: **Safe / Warning / Failed / Unknown**. Checks that cannot be completed are marked Unknown, never assumed safe.
 
-- Whether the system's current DNS is actually encrypted;
-- Whether every network adapter's DNS has been updated;
-- Whether Windows' encrypted DNS rules are correct;
-- Whether Windows will fall back to plaintext when encryption fails;
-- Whether multiple adapters can query at the same time;
-- Whether firewall rules allow unencrypted DNS;
-- A real encrypted DNS query to confirm the full path works (in local forwarding mode it uses the same proxy, so it won't produce false alarms);
-- Whether your actual egress matches the provider you selected — so you know you're really using A and not B.
+- **A. Local configuration**: scans IPv4 / IPv6 DNS on all active adapters, Windows native DoH configuration, `AllowFallbackToUdp`, local DNS listener state, unmanaged adapters, and unprotected DNS settings.
+- **B. DNS path**: designed to query a random subdomain through the Windows resolver and record the recursive resolver's source IP on a dedicated authoritative DNS server. **The project does not have a working authoritative DNS test service yet, so real external path checks are marked Unknown / not yet complete**; local configuration checks are not presented as a full external leak test.
+- **C. DNS egress**: shows the DNS upstream provider, actual recursive resolver IP, resolver network/region, whether it matches expectations, and whether the DNS egress region differs from the proxy egress region. The address observed is the **recursive resolver's source IP**, not the public IP your browser uses to reach websites; the two are never conflated.
 
-### Speed test and automatic selection
+### IPv6 protection
 
-- Concurrently tests all 10 providers, twice per endpoint, keeping the fastest result.
-- Results show latency, availability, and whether the test went direct or via proxy.
-- When you flip the main switch without existing results, DNS Shield tests first and picks the fastest reachable provider automatically.
-- Manual selection always works, with a warning that no measured data supports that choice.
+- System IPv6 DNS is pointed to `::1` only after the local `[::1]:53` UDP and TCP listeners both start successfully; if either fails, the failure is reported and no invalid `::1` DNS is configured.
+- Tests IPv6 UDP 53 and TCP 53 separately and checks whether active adapters have unprotected IPv6 DNS.
+- Checks whether the IPv6 default route could bypass the transparent proxy.
+- If IPv6 is not enabled on the system, it reports “not applicable” based on the actual state — it does not force IPv6 on, nor treat “IPv6 unavailable” as “IPv6 DNS is safe”.
 
-### Emergency recovery and public Wi-Fi tips
+### Network change monitoring
 
-- Fixed recovery area on the home page: **Restore automatic DNS** and **Reset to DHCP**.
-- Explains why hotel, airport, and campus Wi-Fi login pages fail and how to get online.
-- Includes manual recovery commands, so you can fix DNS even if the app is gone.
-- If Local DNS Forwarding is active when you exit, the app restores your original DNS automatically.
+Rescans and rechecks after adapters come up, DNS addresses change, Wi-Fi and Ethernet switch, a VPN connects or disconnects, a virtual adapter appears, the system resumes from sleep, or the DNS Shield service restarts. It warns about unmanaged active adapters and does not automatically change DNS on VPN, Clash TUN, Hyper-V, WSL, or other virtual adapters.
 
-### Start with Windows
+### Action feedback and emergency recovery
 
-- One toggle, backed by Windows Task Scheduler; launches silently into the notification area at login with no window.
-- No UAC prompt at login.
-- Restores Local DNS Forwarding if it was running previously.
-- Works on both Windows 10 and Windows 11.
-
-### Tray resident
-
-- Closing the window just hides it to the tray; protection keeps running in the background.
-- Tray menu lets you switch DNS providers, run a speed test, run Leak Check, restore DNS, or quit.
-- Status balloons keep you informed during switching (switching / verifying / connected / failure reason), so clicks never feel like they did nothing.
+- Enable, disable, speed test, leak check, diagnostics, proxy settings, startup option, and updates all show a progress dialog with steps, animation, and elapsed time.
+- The dialog keeps an “Back to automatic DNS now” button; clicking it stops other work and restores automatic DNS first. Staying online comes before encryption.
+- DNS recovery is handled on normal exit, abnormal exit/crash, upgrade, and uninstall: normal exit restores original DNS, abnormal exit is recovered by the watchdog, and the recovery state is shown clearly on the home page.
+- Explains why public Wi-Fi login pages may not open and includes manual `netsh` recovery commands.
 
 ### Automatic updates
 
-- On every launch, DNS Shield checks GitHub Releases in the background for a newer version and prompts you when one is available.
-- Once you confirm, it downloads the update, checks that the file is a valid Windows program, and replaces the running program in place while keeping a backup of the previous build.
-- When the replacement is complete, it offers to restart: choose **Restart now** to close and reopen DNS Shield straight away, or **Later** to use the new version the next time you start the app.
-- The update check only requests release information from GitHub and never uploads your settings or usage history.
+- Checks GitHub Releases in the background at startup, or manually via Check for updates.
+- When a new version is found, it can download and replace the current program after validating the file and keeping a backup.
+- If automatic installation is not possible, a dialog offers “Update now” to open the GitHub Releases page in your browser; it never pretends the update succeeded.
+
+### Other details
+
+- **Compact window**: default `1000×700`, minimum `760×560`; regular users only need the four status cards and the main switch.
+- **Start with Windows**: uses Task Scheduler, launches silently to the tray at login, works on Windows 10 and 11.
+- **Tray resident**: closing the window keeps protection running; the tray menu can switch providers, run speed tests, run leak checks, restore DNS, and quit.
 
 ---
 
@@ -157,58 +124,50 @@ Leak Check verifies, item by item:
 
 | Item | Requirement |
 | --- | --- |
-| OS | Windows 11 (21H2 / Build 22000 or later) for full functionality. Windows 10 lacks system-level encrypted DNS and will report that system-level DoH is unsupported. |
+| OS | Windows 11 (21H2 / Build 22000 or later) for full functionality. Windows 10 lacks system-level encrypted DNS and will report it as unsupported; local forwarding, speed test, diagnostics, and recovery still work. |
 | Runtime | WebView2 Runtime (included with Windows 11; available from Microsoft for older systems) |
-| Permissions | Changing system DNS requires administrator rights — just click Yes when prompted |
+| Permissions | Changing system DNS requires administrator rights |
 
 ### Getting started
 
-1. Download the ZIP from the **Releases** page of this repository.
-2. Extract it and make sure `DNSShield.exe` and `WebView2Loader.dll` are in the **same folder** (the app won't start without the DLL).
+1. Download the ZIP from the repository's **Releases** page.
+2. Extract it and keep `DNSShield.exe` and `WebView2Loader.dll` in the **same folder**.
 3. Right-click `DNSShield.exe` → **Run as administrator**.
-4. On first launch, open **Speed test** in the top-right corner to see which providers are reachable and which is fastest on your network.
-5. Go back to **DNS Settings**, choose a provider, and click **Enable** — or just flip the main switch and let it test and pick the fastest one for you.
+4. On first launch, open **Speed test** to see which providers are reachable and fastest.
+5. Go to **DNS Settings**, choose a provider and click **Enable**, or flip the main switch to test and select automatically.
+6. Run **Leak check** once. Regular users only need the four statuses and the overall result; expand **Advanced info** for details.
 
 ### FAQ
 
-**What does DNS Leak Check actually test? What does "risk" mean?**
-It checks whether system DNS is encrypted, whether every adapter was updated, whether plaintext fallback is possible, whether multiple adapters can query at once, whether the firewall allows plaintext DNS, and it sends a real encrypted query to verify egress matches your chosen provider. If you see a "risk" item, follow the suggestion on the page. Different egress IPs from the same provider (for example, different Google exit IPs) are not flagged as leaks.
+**How is this different from my browser's Secure DNS?**
+Browser Secure DNS only covers that browser. DNS Shield configures Windows system-level encrypted DNS for all apps, but it cannot see a browser's own Secure DNS, a VPN, or apps that ship their own DNS. Check those apps separately.
 
-**How do I set up encrypted DNS (DoH) on Windows 11?**
-Windows 11 has native system-level encrypted DNS, but you need to fill in the DNS server IP, the DoH template URL, set "Require encryption", and handle IPv4/IPv6 and multiple adapters. DNS Shield configures all of it in one step and shows the real status on the home page. Unlike a browser's Secure DNS setting, it covers every app on the PC.
+**What do Safe / Warning / Failed / Unknown mean in Leak check?**
+Safe means the check passed; Warning means a configuration issue or region mismatch; Failed means an explicit plaintext or bypass path was found; Unknown means verification could not be completed. Unknown is not safe — follow the explanation on the page.
 
-**What about ISP DNS hijacking, DNS poisoning, or injected ads?**
-Switch your system DNS to a public encrypted DNS provider. Queries become ciphertext, so your ISP or a public Wi-Fi hotspot can't easily read or alter them. In mainland China, start with AliDNS, Tencent DNSPod, or 360 Secure DNS; to use Cloudflare or Google, combine an overseas provider with Local DNS Forwarding through your proxy.
+**Why does item B show Unknown?**
+Real path testing requires a dedicated authoritative DNS server that records the recursive resolver's source IP. That test service is not deployed in this project yet, so only the client logic and interface exist. The result is explicitly marked Unknown; local configuration checks are not used as a substitute.
 
-**I'm running Clash / v2rayN. Can DNS still leak?**
-Yes. Proxy clients usually only intercept the browser or apps using the system proxy. Windows' own DNS and other apps may still send plaintext queries to your ISP. DNS Shield's Local DNS Forwarding points the adapter DNS at `127.0.0.1`, encrypts the query, and sends it through your local HTTP/SOCKS5 proxy to the overseas resolver — closing that gap.
+**Is the recursive resolver IP my public IP?**
+No. It is the source IP a recursive DNS resolver uses when querying an echo domain. It only shows which resolver handled your lookup; your browser's public egress IP is a separate thing.
 
-**Which domestic public DNS is fastest — Ali, Tencent, 360, Google, or Cloudflare?**
-It depends on your location and ISP. The speed test page measures all 10 encrypted providers concurrently, twice per endpoint, sorted by latency, and marks which ones are reachable directly and which require a proxy.
+**Will it show a mismatch between DNS egress and proxy egress regions?**
+Yes. Item C shows the resolver's network/region alongside the current proxy egress region. When regions can be reliably identified it reports whether they match; when not, it shows Unknown instead of guessing.
 
-**Does it support Windows 10?**
-Windows 10 itself has no encrypted DNS (DoH) support, so the app will say system-level encrypted DNS is unavailable. Local DNS Forwarding, proxy support, speed testing, diagnostics, and emergency recovery still work for troubleshooting. Full functionality requires Windows 11 (21H2 / Build 22000+).
-
-**Why does it need administrator rights?**
-Changing system DNS and per-adapter DoH settings requires elevation. DNS Shield only touches DNS-related settings.
-
-**I'm in mainland China — can I use Cloudflare or Google directly?**
-Usually not. In **Proxy & diagnostics**, enter your local proxy's HTTP or SOCKS5 port (or click **Scan local proxy**), save and test the connection, then enable **Local DNS Forwarding** and choose an overseas upstream. The five domestic providers work directly.
+**Can I use Cloudflare or Google in mainland China?**
+Usually not directly. Configure a local HTTP / SOCKS5 proxy or transparent proxy / TUN in **Proxy & diagnostics**, then enable local DNS forwarding with an overseas upstream. The five domestic providers work directly with system-level encrypted DNS.
 
 **I enabled it and lost internet. What now?**
-Open DNS Shield and click **Restore automatic DNS** or **Reset to DHCP** on the home page. If the app won't start, use the `netsh` command shown in the home page's recovery section to reset DNS manually.
+Open DNS Shield and click **Back to automatic DNS** or **Restore automatic DNS**, or use the emergency button at the bottom of the progress dialog. It prioritizes restoring automatic DNS so you get online first. If the app won't start, use the `netsh` command shown in the UI.
 
 **Hotel Wi-Fi login page won't appear?**
-Click **Reset to DHCP**, complete the login and confirm you're online, then come back and re-enable encrypted DNS.
-
-**How is this different from my browser's Secure DNS?**
-Browser Secure DNS only covers that browser. DNS Shield configures Windows system-level encrypted DNS, so lookups from every app — WeChat, games, command-line tools — are encrypted too.
+Click **Reset to DHCP**, complete the login and confirm you are online, then re-enable encrypted DNS.
 
 **Does it upload my data?**
-No. There is no author-operated server. Settings and logs stay on your PC (default `%APPDATA%\DnsShield`). DNS queries go directly to the provider you selected, just like any other DNS lookup. The startup update check only requests release information from GitHub and does not upload your settings or usage history.
+No. There is no author-operated server; settings and logs stay in `%APPDATA%\DnsShield`. Update checks only request GitHub release information and never upload your settings or usage history.
 
 **How do I completely uninstall it?**
-Turn off encrypted DNS in the app and restore your original DNS, disable Start with Windows, quit the app, and delete its folder. You can also delete `%APPDATA%\DnsShield`.
+Turn off encrypted DNS in the app and restore original DNS, disable Start with Windows, quit the app, and delete its folder. You can also delete `%APPDATA%\DnsShield`.
 
 ---
 
@@ -222,37 +181,51 @@ cd DNS-Shield
 cargo build --release
 ```
 
-The first build downloads dependencies; once cached, you can add `--offline`.
+The first build downloads dependencies; once cached, add `--offline`. Outputs in `target\release\`: `DNSShield.exe` and `WebView2Loader.dll` (copied by the build script; both must ship in the same folder).
 
-Build outputs in `target\release\`:
-
-- `DNSShield.exe`
-- `WebView2Loader.dll` (copied automatically by the build script; must ship next to the EXE)
-
-For architecture, project layout, command-line flags, and development notes, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+For project layout, CLI flags, and development notes, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 
-## Version
+## Version history
 
-**v1.1.1** (2026-12-18) — fix startup auto-launch and window activation.
+**v1.3.0** (2026-12-19) — security and usability update over v1.2.0 on GitHub.
 
-- Fixed missing tray icon and main window after startup and failure to activate the window on relaunch.
-- Automatically repairs a stale startup task path when launched as administrator.
+New features:
 
-**v1.1.0** (2026-12-18) — adds five interface languages and automatic updates.
+- **Three-part DNS leak check**: separately checks local DNS configuration (active adapter IPv4/IPv6 DNS, Windows native DoH, AllowFallbackToUdp, local DNS listener status, unmanaged adapters, unprotected DNS), the actual DNS path via an external authoritative DNS server observing the recursive resolver source IP, and DNS egress (upstream provider, recursive resolver IP and network/region, whether it matches expectations, and whether DNS egress differs from proxy egress). Unverifiable checks show “Unknown” instead of defaulting to safe.
+- **IPv6 DNS protection**: in local forwarding mode, system IPv6 DNS is set to ::1 only after both IPv6 UDP 53 and TCP 53 listeners are confirmed running; listener failures are reported explicitly and no broken DNS is written. Also checks unprotected IPv6 DNS and IPv6 default routes that may bypass the proxy.
+- **Dynamic network adapter monitoring**: automatically rescans and rechecks when a new adapter appears, adapter DNS changes, Wi-Fi/Ethernet switches, VPN connects or disconnects, a virtual adapter is added, the system resumes from sleep, or the DNS Shield service restarts. Physical and virtual adapters are distinguished so Clash, VPN, Hyper-V and WSL networks are not modified blindly.
+- **Fail Closed and emergency recovery**: never silently falls back to plaintext DNS when the DoH upstream fails, an HTTP/SOCKS5 proxy breaks, Clash TUN is off, the network drops, IPv6 listening fails, or the local DNS service exits unexpectedly. Local forwarding returns SERVFAIL; system-level DoH keeps AllowFallbackToUdp=false and verifies it; original DNS is restored on normal exit, crash, upgrade and uninstall; “Back to automatic DNS” preempts and cancels other operations to restore connectivity first.
+- **Progress feedback**: long-running actions such as enabling, disabling, speed tests and leak checks show a progress dialog with steps, animation, elapsed time and an emergency “Back to automatic DNS” button.
+- **Auto-update and version check**: compares with GitHub Releases on startup and on manual check, can download and replace automatically, and falls back to opening the Releases page when needed.
+- **Five languages kept in sync**: Simplified Chinese, Traditional Chinese (Hong Kong), English, French and Spanish UI, leak reports, error messages and READMEs.
 
-- The interface is available in Simplified Chinese, Traditional Chinese (Hong Kong), English, French, and Spanish, with matching READMEs.
-- Checks GitHub for a new release at startup; after you confirm, it downloads and replaces the current program and can restart DNS Shield to apply the update.
+Fixes:
 
-**v1.0.0** (2026-12-17) — first public release.
+- Fixed proxied DoH handshakes being broken by a second DNS resolution even when the local proxy worked.
+- Fixed Quad9 DoH requiring HTTP/2 but being marked failed on HTTP 505.
+- Fixed untranslated dynamic strings, inconsistent Traditional Chinese wording and corrupted i18n dictionary entries.
+- Fixed IPv6 being counted as protected before the IPv6 DNS listener was actually running.
+- Fixed long operations giving no visual feedback while waiting.
 
-Includes all core features: 10 encrypted DNS providers, speed test and auto-selection, Windows 11 system-level encrypted DNS, Local DNS Forwarding with local proxy support, Leak Check, network diagnostics, emergency recovery and captive-portal help, launch at login, tray integration, and status notifications.
+Improvements:
+
+- Home screen simplified to four status cards: DNS encryption, DNS proxy, IPv6 DNS and DNS leak check; technical details moved to Advanced info.
+- Rewrote all five READMEs as a plain-language product introduction explaining what it solves and what it is not.
+
+**v1.2.0** (2026-12-18) — domestic/overseas smart DNS routing, compact home window, transparent proxy / TUN support, automatic routing-list updates.
+
+**v1.1.1** (2026-12-18) — fixed missing tray icon after auto-start and window activation; repairs stale startup task paths.
+
+**v1.1.0** (2026-12-18) — five UI languages (Simplified Chinese, Traditional Chinese (Hong Kong), English, French, Spanish) with matching READMEs.
+
+**v1.0.0** (2026-12-17) — first public release: 10 encrypted DNS providers, speed test and auto-selection, Windows 11 system-level DoH, local DNS forwarding with local proxies, leak check, emergency recovery, start with Windows, and tray integration.
 
 ---
 
-## A note on privacy
+## A note on scope
 
-DNS Shield changes system DNS settings, and there is no silver bullet for online privacy. Encrypted DNS hides which **domains** you look up, but websites themselves, device fingerprints, and traffic patterns can still reveal information.
+DNS Shield changes system DNS settings and is not a universal privacy tool. Encrypted DNS only hides which **domains** you look up; it does not encrypt page content or hide your public IP. Websites, device fingerprints, and traffic patterns can still reveal information.
 
-The app modifies network settings. It makes recovery easy, but it's still worth knowing where the restore buttons are before you start. If DNS Shield solves a problem for you, a Star is always appreciated.
+The app modifies network settings. Recovery is designed to be one click away, but it is still worth knowing where “Back to automatic DNS” is before you start. If DNS Shield helps you, a Star is appreciated.

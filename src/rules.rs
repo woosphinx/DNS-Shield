@@ -79,7 +79,10 @@ impl DomainRules {
                 }
                 continue;
             }
-            if line.starts_with("keyword:") || line.starts_with("regexp:") || line.starts_with("include:") {
+            if line.starts_with("keyword:")
+                || line.starts_with("regexp:")
+                || line.starts_with("include:")
+            {
                 continue;
             }
             // 个别列表文件带空白/制表符附加列，只取第一列域名。
@@ -127,7 +130,10 @@ impl IpRangeSet {
     fn from_geoip(bytes: &[u8]) -> Result<IpRangeSet, String> {
         let mut v4 = Vec::new();
         let mut v6 = Vec::new();
-        let mut pb = Pb { data: bytes, pos: 0 };
+        let mut pb = Pb {
+            data: bytes,
+            pos: 0,
+        };
         while pb.pos < bytes.len() {
             let tag = pb.varint().ok_or("GeoIP 文件格式错误")?;
             let field = tag >> 3;
@@ -256,8 +262,15 @@ impl<'a> Pb<'a> {
     }
 }
 
-fn parse_geoip_entry(entry: &[u8], v4: &mut Vec<(u32, u32)>, v6: &mut Vec<(u128, u128)>) -> Result<(), String> {
-    let mut pb = Pb { data: entry, pos: 0 };
+fn parse_geoip_entry(
+    entry: &[u8],
+    v4: &mut Vec<(u32, u32)>,
+    v6: &mut Vec<(u128, u128)>,
+) -> Result<(), String> {
+    let mut pb = Pb {
+        data: entry,
+        pos: 0,
+    };
     let mut code = String::new();
     let mut cidrs: Vec<(Vec<u8>, u32)> = Vec::new();
     while pb.pos < entry.len() {
@@ -384,23 +397,70 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
-    fn fallback() -> RuleSet {
+    pub(crate) fn fallback() -> RuleSet {
         let mut domestic = DomainRules::default();
         domestic.insert_fallback(&[
-            "cn", "baidu.com", "qq.com", "weixin.qq.com", "tencent.com", "taobao.com", "tmall.com",
-            "jd.com", "alipay.com", "alicdn.com", "aliyun.com", "myqcloud.com", "qcloud.com",
-            "byteimg.com", "douyin.com", "bilibili.com", "weibo.com", "163.com", "126.com",
-            "sina.com.cn", "zhihu.com", "xiaohongshu.com", "meituan.com", "dianping.com",
-            "ctrip.com", "qunar.com", "huawei.com", "xiaomi.com", "mi.com", "feishu.cn",
+            "cn",
+            "baidu.com",
+            "qq.com",
+            "weixin.qq.com",
+            "tencent.com",
+            "taobao.com",
+            "tmall.com",
+            "jd.com",
+            "alipay.com",
+            "alicdn.com",
+            "aliyun.com",
+            "myqcloud.com",
+            "qcloud.com",
+            "byteimg.com",
+            "douyin.com",
+            "bilibili.com",
+            "weibo.com",
+            "163.com",
+            "126.com",
+            "sina.com.cn",
+            "zhihu.com",
+            "xiaohongshu.com",
+            "meituan.com",
+            "dianping.com",
+            "ctrip.com",
+            "qunar.com",
+            "huawei.com",
+            "xiaomi.com",
+            "mi.com",
+            "feishu.cn",
         ]);
         let mut foreign = DomainRules::default();
         foreign.insert_fallback(&[
-            "google.com", "googleapis.com", "gstatic.com", "youtube.com", "github.com",
-            "githubusercontent.com", "cloudflare.com", "openai.com", "chatgpt.com", "twitter.com",
-            "x.com", "facebook.com", "instagram.com", "whatsapp.com", "telegram.org",
-            "wikipedia.org", "netflix.com", "amazon.com", "microsoft.com", "apple.com",
-            "icloud.com", "dropbox.com", "reddit.com", "discord.com", "linkedin.com",
-            "spotify.com", "twitch.tv", "tiktok.com",
+            "google.com",
+            "googleapis.com",
+            "gstatic.com",
+            "youtube.com",
+            "github.com",
+            "githubusercontent.com",
+            "cloudflare.com",
+            "openai.com",
+            "chatgpt.com",
+            "twitter.com",
+            "x.com",
+            "facebook.com",
+            "instagram.com",
+            "whatsapp.com",
+            "telegram.org",
+            "wikipedia.org",
+            "netflix.com",
+            "amazon.com",
+            "microsoft.com",
+            "apple.com",
+            "icloud.com",
+            "dropbox.com",
+            "reddit.com",
+            "discord.com",
+            "linkedin.com",
+            "spotify.com",
+            "twitch.tv",
+            "tiktok.com",
         ]);
         let mut ips = IpRangeSet::default();
         ips.add_cidr_str("10.0.0.0/8");
@@ -424,13 +484,20 @@ impl RuleSet {
         }
     }
 
-    pub fn from_raw(domestic_text: &str, foreign_text: &str, geoip: &[u8]) -> Result<RuleSet, String> {
+    pub fn from_raw(
+        domestic_text: &str,
+        foreign_text: &str,
+        geoip: &[u8],
+    ) -> Result<RuleSet, String> {
         let domestic = DomainRules::parse(domestic_text);
         let foreign = DomainRules::parse(foreign_text);
         let domestic_count = domestic.exact.len() + domestic.suffix.len();
         let foreign_count = foreign.exact.len() + foreign.suffix.len();
         if domestic_count < 100 || foreign_count < 100 {
-            return Err(format!("域名规则数量异常（国内 {} 条 / 国外 {} 条）", domestic_count, foreign_count));
+            return Err(format!(
+                "域名规则数量异常（国内 {} 条 / 国外 {} 条）",
+                domestic_count, foreign_count
+            ));
         }
         let ips = IpRangeSet::from_geoip(geoip)?;
         if ips.v4.len() < 100 {
@@ -473,6 +540,13 @@ impl RuleSet {
 
     pub fn has_cn_data(&self) -> bool {
         self.has_cn_data
+    }
+
+    /// 测试用：启用中国 IP 段判断（内置兜底规则本身已含 127/8、::1 等私有/本地段）。
+    #[cfg(test)]
+    pub(crate) fn test_with_cn_data(mut self) -> Self {
+        self.has_cn_data = true;
+        self
     }
 
     /// 判断一个应答是否“像国内结果”：rcode=0 且至少有一个 A/AAAA 落在中国/私有 IP 段。
@@ -537,14 +611,21 @@ fn load_from_dir(dir: &Path) -> Option<(RuleSet, Option<String>)> {
     let updated_at = std::fs::read_to_string(dir.join("meta.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("updated_at").and_then(|x| x.as_str()).map(|s| s.to_string()))
+        .and_then(|v| {
+            v.get("updated_at")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
         .or_else(|| file_mtime_iso(&dir.join("direct-list.txt")));
     Some((set, updated_at))
 }
 
 fn file_mtime_iso(path: &Path) -> Option<String> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    let secs = modified.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    let secs = modified
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
     let dt = time::OffsetDateTime::from_unix_timestamp(secs as i64).ok()?;
     let off = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     let local = dt.to_offset(off);
@@ -584,12 +665,20 @@ pub fn status() -> Value {
     })
 }
 
-fn fetch_first(urls: &[&str], proxy: Option<&ProxyEndpoint>, max_bytes: usize) -> Result<Vec<u8>, String> {
+fn fetch_first(
+    urls: &[&str],
+    proxy: Option<&ProxyEndpoint>,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     let headers = vec![("Accept", "*/*".to_string())];
     let mut errors: Vec<String> = Vec::new();
     for url in urls {
         // 先使用程序里配置的代理；失败后再尝试系统/环境变量代理或直连。
-        let attempts: Vec<Option<&ProxyEndpoint>> = if proxy.is_some() { vec![proxy, None] } else { vec![None] };
+        let attempts: Vec<Option<&ProxyEndpoint>> = if proxy.is_some() {
+            vec![proxy, None]
+        } else {
+            vec![None]
+        };
         for p in attempts {
             match update::http_get_with_proxy(url, &headers, 20000, max_bytes, p) {
                 Ok(r) if r.status == 200 && !r.body.is_empty() => return Ok(r.body),
@@ -598,7 +687,10 @@ fn fetch_first(urls: &[&str], proxy: Option<&ProxyEndpoint>, max_bytes: usize) -
             }
         }
     }
-    Err(errors.into_iter().next().unwrap_or_else(|| "下载失败".into()))
+    Err(errors
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "下载失败".into()))
 }
 
 fn atomic_write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -630,8 +722,10 @@ pub fn update_now(proxy: Option<ProxyEndpoint>) -> Value {
         let direct = fetch_first(DIRECT_URLS, proxy.as_ref(), 8 * 1024 * 1024)?;
         let proxy_list = fetch_first(PROXY_URLS, proxy.as_ref(), 8 * 1024 * 1024)?;
         let geoip = fetch_first(GEOIP_URLS, proxy.as_ref(), 4 * 1024 * 1024)?;
-        let direct_text = String::from_utf8(direct.clone()).map_err(|_| "direct-list.txt 不是 UTF-8 文本".to_string())?;
-        let proxy_text = String::from_utf8(proxy_list.clone()).map_err(|_| "proxy-list.txt 不是 UTF-8 文本".to_string())?;
+        let direct_text = String::from_utf8(direct.clone())
+            .map_err(|_| "direct-list.txt 不是 UTF-8 文本".to_string())?;
+        let proxy_text = String::from_utf8(proxy_list.clone())
+            .map_err(|_| "proxy-list.txt 不是 UTF-8 文本".to_string())?;
         let set = RuleSet::from_raw(&direct_text, &proxy_text, &geoip)?;
         Ok((direct, proxy_list, geoip, set))
     })();
@@ -666,7 +760,10 @@ pub fn update_now(proxy: Option<ProxyEndpoint>) -> Value {
                 "foreign_domains": set.foreign_count,
                 "cn_ip_ranges": set.ips.len(),
             });
-            let _ = std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&meta).unwrap_or_default());
+            let _ = std::fs::write(
+                dir.join("meta.json"),
+                serde_json::to_string_pretty(&meta).unwrap_or_default(),
+            );
             {
                 let mut g = state_lock().write();
                 g.set = Arc::new(set);
@@ -693,7 +790,10 @@ fn needs_update(dir: &Path) -> bool {
     let Ok(modified) = std::fs::metadata(&meta).and_then(|m| m.modified()) else {
         return true;
     };
-    modified.elapsed().map(|d| d > Duration::from_secs(24 * 3600)).unwrap_or(true)
+    modified
+        .elapsed()
+        .map(|d| d > Duration::from_secs(24 * 3600))
+        .unwrap_or(true)
 }
 
 /// 后台自动更新规则：启动后检查一次，之后每 6 小时检查一次；24 小时内不重复下载。

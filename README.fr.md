@@ -1,66 +1,41 @@
-# DNS Shield — DNS chiffré (DoH) et détection de fuites DNS pour Windows 11
+# DNS Shield — le DNS chiffré sur Windows, en toute simplicité
 
 [简体中文](README.md) | [English](README.en.md) | **Français** | [Español](README.es.md) | [繁體中文（香港）](README.zh-TW.md)
 
-**Empêchez votre FAI et les Wi-Fi publics de voir où vous naviguez. Un seul interrupteur chiffre les requêtes DNS de tout votre PC.**
+**Un interrupteur pour chiffrer les requêtes DNS de Windows. On configure, on vérifie que ça marche, et un clic ramène le réseau automatique en cas de problème.**
 
 ![Fenêtre principale de DNS Shield](docs/screenshots/01-home.png)
 
 ---
 
-## À quoi ça sert
+## Ce qu'est DNS Shield
 
-DNS Shield comble la dernière pièce manquante de votre protection de la vie privée : **les fuites DNS**.
+DNS Shield fait une seule chose : **permettre à ceux qui veulent utiliser le DNS chiffré de le faire sur Windows sans se battre avec les réglages système, et leur dire si la protection fonctionne réellement.**
 
-Il répond concrètement à ces questions :
+Windows 11 intègre le DNS chiffré (DoH), mais l'option est cachée, chaque fournisseur a sa propre adresse de modèle, et il faut encore gérer IPv4/IPv6, plusieurs cartes réseau et le repli en clair. En Chine continentale, Cloudflare ou Google sont souvent inaccessibles en direct. DNS Shield rassemble ces étapes derrière un interrupteur, vérifie le résultat et prévoit une récupération simple.
 
-- **Comment activer le DNS chiffré (DoH) sous Windows 11 ?** L'option est cachée au fond des paramètres, et chaque fournisseur fournit une adresse différente.
-- **Tester une fuite DNS :** vous avez activé le DNS chiffré ou un VPN, mais vos requêtes sortent-elles encore par une autre carte réseau, votre FAI ou votre box ?
-- **Vous utilisez Clash Verge ou v2rayN, et pourtant le DNS fuit ?** Comment faire passer aussi les requêtes système de Windows par votre proxy et un résolveur chiffré à l'étranger ?
-- **Détournement DNS par le FAI, empoisonnement DNS, publicités injectées dans les pages :** comment chiffrer et authentifier la résolution de noms ?
-- **Quel DNS public choisir, et lequel est le plus rapide ?** AliDNS, Tencent DNSPod, 360, Google ou Cloudflare ?
-- **Le DNS chiffré vous coupe Internet ou bloque la page de connexion d'un Wi-Fi d'hôtel :** comment revenir en un clic à la configuration d'origine ?
-
-À chaque site ouvert, chaque vidéo, chaque message, votre PC commence par une étape invisible : traduire un nom de domaine comme `example.com` en adresse IP. C'est une **requête DNS**.
-
-Or le DNS classique circule en **clair**, comme une carte postale. Les sites visités, l'heure et la fréquence des visites sont lisibles par tous ceux qui croisent le trafic, de votre routeur à votre opérateur. Votre FAI ou un Wi-Fi public peut aussi modifier la réponse : page publicitaire imposée, adresse falsifiée.
-
-Le **DNS chiffré (DoH, DNS over HTTPS)** place ces requêtes dans HTTPS, comme une carte postale glissée dans une enveloppe. Les navigateurs le prennent en charge depuis longtemps, mais côté Windows le réglage est enfoui, chaque fournisseur a sa propre URL, une seule erreur coupe la connexion, et en Chine continentale Cloudflare ou Google sont souvent injoignables en direct. La plupart des gens abandonnent avant la fin.
-
-**DNS Shield remplace tout ce bricolage par un simple interrupteur.**
-
-L'outil configure le DNS chiffré natif de Windows 11, indique s'il fonctionne réellement et si des requêtes fuient ailleurs, et permet — depuis la Chine continentale — de transmettre les requêtes DNS à un résolveur chiffré étranger via votre proxy local (Clash, v2rayN ou autre). En cas de panne, un bouton sur la page d'accueil restaure les réglages d'origine : vous ne restez jamais bloqué sans savoir quoi faire.
+Ce n'est pas une boîte à outils DNS universelle, ni un VPN, et il ne chiffre pas le contenu web. Il ne masque pas votre IP publique et ne remplace pas un proxy. Il protège l'étape de résolution de noms : les requêtes DNS passent par le chemin chiffré choisi, et l'application signale clairement quand des requêtes peuvent partir en clair, contourner la protection ou ne pas pouvoir être vérifiées.
 
 ---
 
-## Les problèmes concrets qu'il règle
+## Les problèmes qu'il résout
 
-- **« J'ai activé le DNS chiffré, mais est-ce que ça marche vraiment ? »**
-  La page d'accueil affiche le DNS actif, le chiffrement des requêtes et un éventuel retour silencieux au clair. Le test de fuite effectue huit vérifications, dont une vraie requête DNS chiffrée de bout en bout.
-
-- **« Je ne trouve pas les réglages DNS chiffré de Windows 11. »**
-  Choisissez un fournisseur, cliquez sur Activer : le modèle DoH est enregistré, IPv4 et IPv6 sont configurés sur toutes les cartes actives, le repli en clair est bloqué et la résolution multi-cartes de Windows est désactivée.
-
-- **« Cloudflare ou Google ne passent pas depuis la Chine continentale. »**
-  L'application détermine si votre IP publique est en Chine continentale. Si vous y choisissez un fournisseur étranger, elle vous guide : configurez d'abord un proxy HTTP ou SOCKS5 local, puis activez la redirection DNS locale. Windows envoie les requêtes à DNS Shield sur le port 53 local, qui les chiffre et les transmet via le proxy. L'interface indique clairement si l'amont répond et si le proxy est bien utilisé.
-
-- **« Depuis le DNS chiffré, la page de connexion de l'hôtel ne s'ouvre plus / plus d'Internet. »**
-  Les portails captifs des hôtels, aéroports et campus reposent souvent sur un détournement DNS. DNS Shield garde sur l'accueil une zone de secours : Restaurer le DNS d'origine, Revenir en automatique (DHCP), et même les commandes `netsh` à recopier.
-
-- **« Quel fournisseur choisir, et lequel est le plus rapide ? »**
-  Dix fournisseurs sont intégrés (cinq en Chine continentale, cinq à l'étranger). Le test de vitesse mesure chaque point deux fois, garde le meilleur résultat et recommande le serveur joignable le plus rapide sur votre réseau. Vous pouvez aussi choisir manuellement : l'application vous rappelle simplement qu'aucune mesure ne justifie ce choix.
+- **Vous ne voulez pas étudier la configuration DoH de Windows.** Choisissez un fournisseur et cliquez sur Activer : adresse de modèle, DNS IPv4/IPv6 des cartes actives et blocage du repli en clair sont réglés d'un coup.
+- **Vous avez activé le DNS chiffré sans savoir s'il fonctionne.** La page d'accueil affiche quatre états simples : chiffrement DNS, proxy DNS, DNS IPv6 et test de fuite DNS. Les détails techniques restent dans « Informations avancées ».
+- **Vous voulez un DNS chiffré étranger depuis la Chine continentale.** Les requêtes système passent par un proxy local HTTP / SOCKS5 existant ou un proxy transparent / TUN comme Clash, avec un routage intelligent entre domaines nationaux et étrangers.
+- **Le DNS chiffré a coupé votre connexion.** « Revenir au DNS automatique » reste toujours visible et prioritaire sur les autres opérations : le réseau d'abord, le chiffrement ensuite.
 
 ---
 
 ## Fonctionnalités
 
-### Cinq langues d'interface
+### Cinq langues d'interface, tenues à jour
 
-Basculez entre 简体中文, 繁體中文（香港）, English, Français et Español depuis le menu en haut à droite. Votre choix est mémorisé, sans redémarrage : l'interface et les messages se réaffichent dans la langue choisie, et les noms des fournisseurs restent leurs marques officielles.
+Basculez entre 简体中文, 繁體中文（香港）, English, Français et Español dans le menu en haut à droite. Le choix est mémorisé sans redémarrage. Interface, rapports de test de fuite, messages d'erreur et README sont mis à jour ensemble ; les noms des fournisseurs restent leurs marques officielles.
 
-### 10 fournisseurs DNS chiffrés, en Chine et à l'étranger
+### 10 fournisseurs DNS chiffrés, nationaux et étrangers
 
-| Chine continentale | International |
+| Chine continentale | Étranger |
 | --- | --- |
 | Alibaba AliDNS | Cloudflare |
 | Tencent DNSPod | Google Public DNS |
@@ -68,86 +43,78 @@ Basculez entre 简体中文, 繁體中文（香港）, English, Français et Esp
 | OneDNS Pure (ThreatBook) | AdGuard DNS |
 | AdGuard Private (Ningping) | OpenDNS |
 
-- Chaque entrée indique sa zone, le filtrage publicitaire, une description et l'état du dernier test.
-- Test de vitesse en un clic, classement par latence et recommandation du meilleur serveur accessible.
-- En cas d'échec, vous obtenez la cause réelle (délai dépassé, connexion réinitialisée, certificat invalide, proxy injoignable…) et la piste à vérifier, pas un simple « échec ».
+- Test de vitesse simultané en un clic, trié par latence, avec recommandation du nœud le plus rapide accessible sur votre réseau.
+- En cas d'échec, la cause réelle est indiquée (délai dépassé, connexion réinitialisée, erreur de certificat, proxy injoignable) avec la piste à vérifier.
+- La sélection manuelle reste possible, avec un rappel qu'aucune mesure ne l'appuie.
 
-### DNS chiffré au niveau système (Windows 11)
+### DNS chiffré natif de Windows (système)
 
-- S'appuie sur le DNS chiffré natif de Windows 11 : toutes les applications sont couvertes, pas seulement le navigateur.
-- Configure IPv4 et IPv6 sur toutes les cartes réseau actives.
-- Interdit le repli en clair : si le résolveur chiffré est injoignable, vous obtenez une erreur au lieu d'une fuite silencieuse.
-- Désactive la résolution multi-cartes de Windows pour éviter les requêtes sortant par une autre interface.
-- Vérifie au démarrage la prise en charge par votre version de Windows et l'explique clairement sinon.
+- Utilise la prise en charge DoH native de Windows 11 : toutes les applications sont couvertes, pas seulement le navigateur.
+- Configure IPv4 et IPv6 sur les cartes physiques actives.
+- Force `AllowFallbackToUdp` à false : en cas d'échec DoH, Windows renvoie une erreur au lieu de revenir silencieusement au DNS en clair du fournisseur d'accès.
+- Désactive la résolution multi-cartes de Windows pour limiter les fuites par une autre carte.
+- Vérifie au démarrage si le système est compatible et le dit clairement, sans prétendre que la protection est active.
 
-### Redirection DNS locale : utiliser un DNS chiffré étranger depuis la Chine continentale
+### Redirection DNS locale et routage intelligent
 
-- Écoute sur `127.0.0.1:53` et `[::1]:53` (UDP et TCP), puis transmet en HTTPS au résolveur étranger choisi.
-- Compatible avec un proxy local **HTTP** ou **SOCKS5**, y compris l'authentification par identifiant et mot de passe.
-- Scanner de proxy intégré : détecte les ports Clash, v2rayN et équivalents déjà actifs sur la machine.
-- Si l'amont est injoignable, une erreur est renvoyée — jamais de repli discret en clair.
-- Cache des réponses et réutilisation des connexions chiffrées pour des requêtes rapides au quotidien.
+- Écoute sur `127.0.0.1:53` et `[::1]:53` (UDP + TCP) et transmet les requêtes en HTTPS.
+- Prend en charge les proxys locaux **HTTP / SOCKS5** (avec identifiant/mot de passe) et le **proxy transparent / TUN** sans port local.
+- **Routage intelligent** : les domaines nationaux vont directement à un DoH national, les domaines étrangers à un DoH étranger ; pour les domaines inconnus, choisissez priorité nationale, étrangère ou confidentialité (jamais envoyé d'abord à un DNS national).
+- Listes fournies par `Loyalsoldier/v2ray-rules-dat` et `Loyalsoldier/geoip`, avec mise à jour automatique ou manuelle.
+- Scanner de proxy local intégré pour remplir les ports courants de Clash, v2rayN, etc.
+- Si l'amont, le proxy ou le chemin TUN échoue, l'application renvoie `SERVFAIL` au lieu de passer silencieusement en clair. En cas d'échec de l'amont principal, une seule tentative d'urgence chiffrée avec Alibaba DoH est faite ; si elle échoue aussi, `SERVFAIL` est renvoyé.
 
-### Test de fuite DNS : ne pas se raconter d'histoires
+### Test de fuite : trois dimensions séparées
 
-Le test vérifie point par point :
+Le test est divisé en **A. Configuration locale**, **B. Chemin DNS** et **C. Sortie DNS**, chacun avec quatre états : **Sûr / Avertissement / Échec / Inconnu**. Ce qui ne peut pas être vérifié est marqué Inconnu, jamais considéré comme sûr par défaut.
 
-- si le DNS système actuel est réellement chiffré ;
-- si toutes les cartes réseau ont été mises à jour ;
-- si les règles de DNS chiffré de Windows sont correctes ;
-- si Windows peut revenir au clair en cas d'échec ;
-- si plusieurs cartes peuvent interroger en même temps ;
-- si le pare-feu autorise le DNS non chiffré ;
-- une vraie requête DNS chiffrée pour confirmer le trajet complet (en redirection locale, elle passe par le même proxy, sans faux positif) ;
-- si la sortie réelle correspond bien au fournisseur sélectionné — pour éviter de croire utiliser A alors que le trafic passe par B.
+- **A. Configuration locale** : DNS IPv4 / IPv6 de toutes les cartes actives, configuration DoH native de Windows, `AllowFallbackToUdp`, état d'écoute du DNS local, cartes non gérées et réglages DNS non protégés.
+- **B. Chemin DNS** : conçu pour interroger un sous-domaine aléatoire via le résolveur Windows et enregistrer l'IP source du résolveur récursif sur un serveur DNS faisant autorité dédié. **Le projet n'a pas encore de service DNS faisant autorité opérationnel, donc le test réel de chemin externe est marqué Inconnu / non terminé** ; les contrôles locaux ne remplacent pas un test externe complet.
+- **C. Sortie DNS** : affiche le fournisseur amont, l'IP réelle du résolveur récursif, son réseau/région, la conformité aux attentes et l'écart éventuel entre la région de sortie DNS et celle du proxy. L'adresse observée est **l'IP source du résolveur récursif**, pas l'IP publique utilisée par le navigateur pour visiter un site ; les deux ne sont jamais confondues.
 
-### Test de vitesse et sélection automatique
+### Protection IPv6
 
-- Teste les 10 fournisseurs en parallèle, deux mesures par point, la meilleure est retenue.
-- Affiche latence, disponibilité et itinéraire (direct ou via proxy).
-- Si vous activez l'interrupteur principal sans mesure existante, l'outil teste d'abord puis choisit le plus rapide.
-- Le choix manuel reste toujours possible, avec un avertissement sur l'absence de données mesurées.
+- Le DNS IPv6 système n'est pointé vers `::1` qu'après le démarrage réussi des écoutes UDP et TCP sur `[::1]:53` ; en cas d'échec, l'erreur est signalée et aucune DNS `::1` invalide n'est écrite.
+- Teste séparément IPv6 UDP 53 et TCP 53 et vérifie si des cartes actives ont un DNS IPv6 non protégé.
+- Vérifie si la route IPv6 par défaut peut contourner le proxy transparent.
+- Si IPv6 n'est pas activé, l'application affiche « non applicable » selon l'état réel : elle n'impose pas IPv6 et ne considère pas « IPv6 indisponible » comme « DNS IPv6 sûre ».
 
-### Secours d'urgence et Wi-Fi publics
+### Surveillance des changements réseau
 
-- Zone dédiée sur l'accueil : **Restaurer le DNS automatique** et **Revenir en DHCP**.
-- Explique pourquoi les portails de connexion des hôtels, aéroports et campus ne s'affichent pas et comment s'en sortir.
-- Fournit les commandes manuelles de restauration, même si l'application a été supprimée.
-- À la fermeture, si la redirection DNS locale est active, le DNS système d'origine est restauré automatiquement.
+Relance le scan et les contrôles après l'apparition d'une carte, un changement d'adresse DNS, un passage Wi-Fi / Ethernet, la connexion ou déconnexion d'un VPN, l'ajout d'une carte virtuelle, la reprise après veille ou le redémarrage du service. Elle avertit en cas de carte active non gérée et ne modifie pas automatiquement le DNS des cartes VPN, Clash TUN, Hyper-V, WSL ou autres cartes virtuelles.
 
-### Démarrage avec Windows
+### Retour d'action et récupération d'urgence
 
-- Un interrupteur, basé sur le Planificateur de tâches de Windows : lancement silencieux dans la zone de notification à l'ouverture de session.
-- Aucune demande d'élévation UAC au démarrage.
-- La redirection DNS locale précédemment active est rétablie automatiquement.
-- Compatible Windows 10 et Windows 11.
-
-### Icône de notification permanente
-
-- Fermer la fenêtre la masque simplement dans la zone de notification ; la protection continue en arrière-plan.
-- Menu contextuel : changer de fournisseur, lancer un test de vitesse, un test de fuite, restaurer le DNS ou quitter.
-- Des bulles d'état informent pendant les changements (bascule / vérification / connecté / cause de l'échec).
+- Activation, désactivation, test de vitesse, test de fuite, diagnostic, réglages de proxy, démarrage automatique et mises à jour affichent une fenêtre de progression avec étapes, animation et durée écoulée.
+- Cette fenêtre conserve un bouton « Revenir au DNS automatique maintenant » qui interrompt les autres opérations et rétablit d'abord le DNS automatique : la connexion passe avant le chiffrement.
+- La restauration DNS est gérée à la sortie normale, à l'arrêt anormal/plantage, lors d'une mise à jour ou d'une désinstallation : sortie normale restaure le DNS d'origine, sortie anormale est récupérée par le chien de garde, et l'état est affiché clairement sur l'accueil.
+- Explique pourquoi les portails de connexion Wi-Fi publics ne s'ouvrent pas et fournit des commandes `netsh` manuelles.
 
 ### Mises à jour automatiques
 
-- À chaque démarrage, DNS Shield vérifie en arrière-plan sur GitHub Releases si une version plus récente est disponible et vous propose de l'installer.
-- Après votre accord, elle télécharge la mise à jour, vérifie que le fichier est bien un programme Windows valide et remplace le programme en cours d'exécution tout en conservant une copie de l'ancienne version.
-- Une fois le remplacement terminé, vous pouvez choisir **Redémarrer maintenant** pour fermer et rouvrir DNS Shield immédiatement, ou **Plus tard** pour profiter de la nouvelle version au prochain lancement.
-- La vérification ne demande que les informations de version à GitHub et n'envoie ni vos réglages ni votre historique d'utilisation.
+- Vérifie GitHub Releases en arrière-plan au démarrage, ou manuellement via « Vérifier les mises à jour ».
+- Si une nouvelle version existe, elle peut être téléchargée et remplacée après validation du fichier et sauvegarde de l'ancienne version.
+- Si l'installation automatique est impossible, une boîte propose « Mettre à jour » pour ouvrir la page Releases dans le navigateur ; l'application ne prétend jamais avoir réussi.
+
+### Autres détails
+
+- **Fenêtre compacte** : `1000×700` par défaut, minimum `760×560` ; l'utilisateur courant n'a besoin que des quatre cartes d'état et de l'interrupteur principal.
+- **Démarrage avec Windows** : via le Planificateur de tâches, lancement silencieux dans la zone de notification, compatible Windows 10 et 11.
+- **Zone de notification** : fermer la fenêtre laisse la protection active ; le menu permet de changer de fournisseur, tester, vérifier les fuites, restaurer le DNS et quitter.
 
 ---
 
 ## Captures d'écran
 
-> Ces captures proviennent du mode démonstration intégré (`--simulate`) et ne modifient pas les réglages réels de votre PC.
+> Ces captures proviennent du mode démonstration intégré (`--simulate`) et ne modifient pas les réglages réels de votre ordinateur.
 
 | Test de vitesse | Test de fuite |
 | --- | --- |
 | ![Test de vitesse](docs/screenshots/02-speed.png) | ![Test de fuite](docs/screenshots/03-leak.png) |
 
-| Proxy et diagnostics | Guide d'utilisation |
+| Proxy et diagnostic | Guide |
 | --- | --- |
-| ![Proxy et diagnostics](docs/screenshots/04-proxy.png) | ![Guide](docs/screenshots/05-guide.png) |
+| ![Proxy et diagnostic](docs/screenshots/04-proxy.png) | ![Guide](docs/screenshots/05-guide.png) |
 
 ---
 
@@ -157,58 +124,50 @@ Le test vérifie point par point :
 
 | Élément | Exigence |
 | --- | --- |
-| Système | Windows 11 (21H2 / build 22000 ou ultérieur) pour toutes les fonctions. Windows 10 ne dispose pas du DNS chiffré système ; l'application l'indique. |
-| Runtime | WebView2 Runtime (inclus dans Windows 11 ; installable depuis Microsoft pour les systèmes plus anciens) |
-| Droits | Modifier le DNS système demande les droits administrateur : cliquez sur Oui au lancement |
+| Système | Windows 11 (21H2 / Build 22000 ou plus récent) pour toutes les fonctions. Windows 10 n'a pas de DNS chiffré système et l'indiquera ; la redirection locale, le test de vitesse, le diagnostic et la récupération restent disponibles. |
+| Runtime | WebView2 Runtime (inclus dans Windows 11 ; disponible chez Microsoft pour les anciens systèmes) |
+| Droits | Modifier le DNS système demande les droits administrateur |
 
-### Installation
+### Premier démarrage
 
 1. Téléchargez l'archive ZIP depuis la page **Releases** du dépôt.
-2. Décompressez-la et vérifiez que `DNSShield.exe` et `WebView2Loader.dll` sont dans le **même dossier** (sans la DLL, le programme ne démarre pas).
+2. Extrayez-la en gardant `DNSShield.exe` et `WebView2Loader.dll` dans le **même dossier**.
 3. Clic droit sur `DNSShield.exe` → **Exécuter en tant qu'administrateur**.
-4. Au premier lancement, ouvrez **Test de vitesse** en haut à droite pour voir quels fournisseurs répondent et lequel est le plus rapide sur votre réseau.
-5. Revenez dans **DNS Settings**, choisissez un fournisseur et cliquez sur **Activer** — ou actionnez directement l'interrupteur principal pour un test et une sélection automatiques.
+4. Au premier lancement, ouvrez **Test de vitesse** pour voir quels fournisseurs répondent et lesquels sont les plus rapides.
+5. Dans **Paramètres DNS**, choisissez un fournisseur et cliquez sur **Activer**, ou activez l'interrupteur principal pour tester et choisir automatiquement.
+6. Lancez **Test de fuite** une fois. Les utilisateurs courants n'ont besoin que des quatre états et du résultat global ; développez **Informations avancées** pour les détails.
 
 ### FAQ
 
-**Que vérifie exactement le test de fuite DNS ? Que signifie « risque » ?**
-Il contrôle le chiffrement du DNS système, la mise à jour de chaque carte, le repli possible en clair, l'interrogation simultanée multi-cartes, l'autorisation du DNS en clair par le pare-feu, puis envoie une vraie requête chiffrée et compare la sortie réelle au fournisseur choisi. En cas de « risque », suivez les conseils affichés. Plusieurs IP de sortie d'un même fournisseur (par exemple différents nœuds Google) ne déclenchent pas de fausse alerte.
+**Quelle différence avec le DNS sécurisé du navigateur ?**
+Le DNS sécurisé du navigateur ne couvre que ce navigateur. DNS Shield configure le DNS chiffré au niveau de Windows pour toutes les applications, mais ne voit pas le DNS sécurisé propre au navigateur, un VPN ou une application avec son propre DNS. Vérifiez-les séparément.
 
-**Comment configurer le DNS chiffré (DoH) sous Windows 11 ?**
-Windows 11 intègre le DNS chiffré système, mais il faut renseigner l'IP du serveur DNS, le modèle DoH, activer « Chiffrement requis », et gérer IPv4/IPv6 ainsi que plusieurs cartes. DNS Shield fait tout en une étape et affiche l'état réel sur l'accueil. Contrairement au DNS sécurisé des navigateurs, il couvre toutes les applications.
+**Que signifient Sûr / Avertissement / Échec / Inconnu dans le test de fuite ?**
+Sûr : le contrôle est réussi ; Avertissement : anomalie de configuration ou écart de région ; Échec : un chemin en clair ou un contournement explicite a été trouvé ; Inconnu : la vérification n'a pas pu être faite. Inconnu ne veut pas dire sûr — suivez l'explication affichée.
 
-**Détournement DNS de l'opérateur, empoisonnement DNS, publicités : que faire ?**
-Passez le DNS système à un fournisseur public chiffré : les requêtes deviennent du chiffré et l'opérateur ou un Wi-Fi public ne peut plus les lire ni les modifier facilement. En Chine continentale, commencez par AliDNS, Tencent DNSPod ou 360 Secure DNS ; pour Cloudflare ou Google, associez un fournisseur étranger à la redirection DNS locale via votre proxy.
+**Pourquoi l'élément B est-il Inconnu ?**
+Le test réel exige un serveur DNS faisant autorité qui enregistre l'IP source du résolveur récursif. Ce service n'est pas encore déployé dans le projet ; seule la logique client et l'interface existent. Le résultat est explicitement Inconnu et les contrôles locaux ne servent pas de substitut.
 
-**J'utilise Clash / v2rayN, est-ce que le DNS peut encore fuir ?**
-Oui. Les clients proxy capturent surtout le navigateur ou les applications utilisant le proxy système ; le DNS de Windows et d'autres logiciels peut encore partir en clair chez le FAI. La redirection DNS locale de DNS Shield pointe la carte vers `127.0.0.1`, chiffre la requête et l'envoie par votre proxy HTTP/SOCKS5 local au résolveur étranger.
+**L'IP du résolveur récursif est-elle mon IP publique ?**
+Non. C'est l'IP source utilisée par un résolveur récursif pour interroger un domaine d'écho. Elle indique seulement quel résolveur a traité la requête ; l'IP publique de sortie du navigateur est autre chose.
 
-**Quel DNS public est le plus rapide : Ali, Tencent, 360, Google ou Cloudflare ?**
-Cela dépend de votre région et de votre connexion. La page de test mesure les 10 fournisseurs en parallèle, deux fois par point, classe par latence et indique lesquels passent en direct ou nécessitent un proxy.
+**Affiche-t-il un décalage entre la région de sortie DNS et celle du proxy ?**
+Oui. L'élément C affiche la région du résolveur à côté de la région de sortie actuelle du proxy. Quand l'identification est fiable, il indique si elles concordent ; sinon il affiche Inconnu sans conclure à tort.
 
-**Windows 10 est-il pris en charge ?**
-Windows 10 n'a pas de DNS chiffré (DoH) natif : l'application indique que le DNS chiffré système est indisponible. La redirection DNS locale, le proxy, le test de vitesse, les diagnostics et le secours restent utilisables. Pour l'ensemble des fonctions, utilisez Windows 11 (21H2 / build 22000+).
-
-**Pourquoi les droits administrateur ?**
-Modifier le DNS système et les réglages DoH par carte réseau exige l'élévation. DNS Shield ne touche qu'aux paramètres DNS.
-
-**Je suis en Chine continentale, puis-je utiliser Cloudflare ou Google directement ?**
-En général non. Dans **Proxy et diagnostics**, saisissez le port HTTP ou SOCKS5 de votre proxy local (ou cliquez sur **Scanner le proxy local**), enregistrez et testez la connexion, puis activez **Redirection DNS locale** et choisissez un amont étranger. Les cinq fournisseurs chinois fonctionnent en direct.
+**Peut-on utiliser Cloudflare ou Google depuis la Chine continentale ?**
+Généralement pas en direct. Configurez un proxy local HTTP / SOCKS5 ou un proxy transparent / TUN dans **Proxy et diagnostic**, puis activez la redirection DNS locale vers un amont étranger. Les cinq fournisseurs nationaux fonctionnent directement en DNS chiffré système.
 
 **J'ai activé et je n'ai plus Internet, que faire ?**
-Ouvrez DNS Shield et cliquez sur **Restaurer le DNS automatique** ou **Revenir en DHCP** sur l'accueil. Si le programme ne démarre plus, utilisez la commande `netsh` fournie dans la zone de secours pour remettre le DNS en automatique.
+Ouvrez DNS Shield et cliquez sur **Revenir au DNS automatique** ou **Restaurer le DNS automatique**, ou utilisez le bouton d'urgence en bas de la fenêtre de progression. Le DNS automatique est rétabli en priorité pour retrouver le réseau. Si l'application ne démarre pas, utilisez la commande `netsh` indiquée dans l'interface.
 
-**La page de connexion du Wi-Fi de l'hôtel n'apparaît pas ?**
-Cliquez sur **Revenir en DHCP**, terminez la connexion et vérifiez qu'Internet fonctionne, puis réactivez le DNS chiffré.
+**Le portail de connexion Wi-Fi ne s'ouvre pas ?**
+Cliquez sur **Revenir à DHCP**, connectez-vous et vérifiez la connexion, puis réactivez le DNS chiffré.
 
-**Quelle différence avec le « DNS sécurisé » du navigateur ?**
-Le DNS sécurisé du navigateur ne concerne que ce navigateur. DNS Shield configure le DNS chiffré au niveau de Windows : toutes les applications (WeChat, jeux, outils en ligne de commande…) sont couvertes.
-
-**L'application envoie-t-elle mes données quelque part ?**
-Non. Il n'existe aucun serveur de l'auteur : réglages et journaux restent sur votre PC (par défaut `%APPDATA%\DnsShield`). Les requêtes DNS vont directement au fournisseur que vous avez choisi. Au démarrage, la recherche de mise à jour interroge uniquement les informations de version de GitHub et n'envoie ni vos réglages ni votre historique d'utilisation.
+**L'application envoie-t-elle mes données ?**
+Non. Aucun serveur de l'auteur ; réglages et journaux restent dans `%APPDATA%\DnsShield`. La vérification des mises à jour demande seulement les informations de version GitHub, sans envoyer vos réglages ni votre historique.
 
 **Comment désinstaller complètement ?**
-Désactivez le DNS chiffré dans l'application et restaurez le DNS d'origine, désactivez le démarrage avec Windows, quittez le programme puis supprimez son dossier. Vous pouvez aussi supprimer `%APPDATA%\DnsShield`.
+Désactivez le DNS chiffré et restaurez le DNS d'origine, désactivez le démarrage avec Windows, quittez l'application puis supprimez son dossier ; vous pouvez aussi supprimer `%APPDATA%\DnsShield`.
 
 ---
 
@@ -222,37 +181,51 @@ cd DNS-Shield
 cargo build --release
 ```
 
-Le premier build télécharge les dépendances ; une fois en cache, vous pouvez ajouter `--offline`.
+Le premier build télécharge les dépendances ; une fois en cache, ajoutez `--offline`. Sorties dans `target\release\` : `DNSShield.exe` et `WebView2Loader.dll` (copiée par le script de build ; les deux doivent être dans le même dossier).
 
-Sorties dans `target\release\` :
-
-- `DNSShield.exe`
-- `WebView2Loader.dll` (copiée automatiquement par le script de build ; doit accompagner l'exécutable)
-
-Détails d'architecture, arborescence, options en ligne de commande et notes de développement : [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Pour l'architecture, les options en ligne de commande et le développement, voir [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 
-## Version
+## Historique des versions
 
-**v1.1.1** (2026-12-18) — corrige le démarrage automatique et l'activation de la fenêtre.
+**v1.3.0** (2026-12-19) — mise à jour de sécurité et d'ergonomie par rapport à v1.2.0 sur GitHub.
 
-- Corrige l'absence d'icône dans la zone de notification et de fenêtre principale au démarrage, ainsi que l'impossibilité de réafficher la fenêtre.
-- Corrige automatiquement le chemin d'une tâche de démarrage obsolète lors d'un lancement en administrateur.
+Nouveautés :
 
-**v1.1.0** (2026-12-18) — ajoute les cinq langues d'interface et les mises à jour automatiques.
+- **Test de fuite DNS en trois volets** : vérifie séparément la configuration DNS locale (DNS IPv4/IPv6 des cartes actives, DoH natif Windows, AllowFallbackToUdp, état du serveur DNS local, cartes non gérées, DNS non protégés), le chemin DNS réel via un serveur DNS faisant autorité externe qui observe l'IP source du résolveur récursif, et la sortie DNS (fournisseur amont, IP et réseau/région du résolveur récursif, conformité aux attentes, cohérence entre sortie DNS et sortie du proxy). Ce qui ne peut pas être vérifié s'affiche comme « Inconnu », jamais comme sûr par défaut.
+- **Protection IPv6 DNS** : en mode redirection locale, le DNS IPv6 système n'est réglé sur ::1 qu'après confirmation que les écoutes IPv6 UDP 53 et TCP 53 sont actives ; tout échec est signalé explicitement et aucune DNS invalide n'est écrite. Vérifie aussi les DNS IPv6 non protégés et les routes par défaut IPv6 pouvant contourner le proxy.
+- **Surveillance dynamique des cartes réseau** : nouvelle analyse après l'arrivée d'une carte, un changement de DNS, un passage Wi-Fi/Ethernet, une connexion/déconnexion VPN, l'ajout d'une carte virtuelle, la reprise après veille ou le redémarrage du service. Les cartes physiques et virtuelles sont distinguées pour ne pas modifier aveuglément Clash, VPN, Hyper-V ou WSL.
+- **Fail Closed et récupération d'urgence** : aucun retour silencieux au DNS en clair si le DoH amont échoue, si le proxy HTTP/SOCKS5 tombe, si Clash TUN est désactivé, si le réseau est coupé, si l'écoute IPv6 échoue ou si le service DNS local s'arrête anormalement. La redirection locale renvoie SERVFAIL ; le DoH système garde AllowFallbackToUdp=false et vérifie l'état réel ; le DNS d'origine est restauré à la sortie, au crash, à la mise à jour et à la désinstallation ; « Revenir au DNS automatique » priorise et annule les autres opérations pour rétablir la connexion.
+- **Progression des opérations** : les actions longues (activation, désactivation, test de vitesse, test de fuite) affichent une fenêtre avec étapes, animation, temps d'attente et bouton d'urgence « Revenir au DNS automatique ».
+- **Mises à jour automatiques et vérification de version** avec GitHub Releases, téléchargement/remplacement intégré et repli vers la page Releases.
+- **Cinq langues synchronisées** : chinois simplifié, chinois traditionnel (Hong Kong), anglais, français et espagnol pour l'interface, les rapports, les erreurs et les README.
 
-- L'interface est disponible en chinois simplifié, chinois traditionnel (Hong Kong), anglais, français et espagnol, avec les README correspondants.
-- Au démarrage, l'application vérifie s'il existe une nouvelle version sur GitHub ; après confirmation, elle la télécharge, remplace le programme actuel et permet de redémarrer DNS Shield pour l'appliquer.
+Corrections :
 
-**v1.0.0** (2026-12-17) — première version publique.
+- Handshake DoH via proxy cassé par une double résolution DNS alors que le proxy fonctionnait.
+- Quad9 DoH exigeant HTTP/2 mais marqué en échec sur HTTP 505.
+- Chaînes dynamiques non traduites, terminologie traditionnelle incohérente et entrées corrompues du dictionnaire i18n.
+- IPv6 compté comme protégé avant que le serveur DNS IPv6 ne fonctionne réellement.
+- Absence de retour visuel pendant les opérations longues.
 
-Toutes les fonctions principales sont incluses : 10 fournisseurs DNS chiffrés, test de vitesse et sélection automatique, DNS chiffré système Windows 11, redirection DNS locale avec proxy local, test de fuite, diagnostics réseau, secours d'urgence et aide aux portails captifs, démarrage avec Windows, icône de notification et messages d'état.
+Améliorations :
+
+- Page d'accueil simplifiée en quatre cartes d'état : chiffrement DNS, proxy DNS, IPv6 DNS et test de fuite DNS ; les détails techniques sont dans « Informations avancées ».
+- Cinq README réécrits comme une présentation produit claire.
+
+**v1.2.0** (2026-12-18) — routage DNS intelligent Chine/étranger, fenêtre d'accueil compacte, proxy transparent / TUN, mise à jour automatique des listes.
+
+**v1.1.1** (2026-12-18) — correction de l'icône manquante dans la zone de notification au démarrage et de l'activation de la fenêtre ; réparation des anciens chemins de tâche de démarrage.
+
+**v1.1.0** (2026-12-18) — cinq langues d'interface (chinois simplifié, chinois traditionnel de Hong Kong, anglais, français, espagnol) et README correspondants.
+
+**v1.0.0** (2026-12-17) — première version publique : 10 fournisseurs DNS chiffrés, test de vitesse et sélection automatique, DoH système Windows 11, redirection DNS locale avec proxy local, test de fuite, récupération d'urgence, démarrage avec Windows et zone de notification.
 
 ---
 
-## Une remarque
+## Précisions sur la portée
 
-DNS Shield modifie la configuration DNS du système, et rien ne garantit une confidentialité parfaite en ligne. Le DNS chiffré masque les **noms de domaine** consultés, mais les sites eux-mêmes, l'empreinte de l'appareil ou les caractéristiques du trafic peuvent encore révéler des informations.
+DNS Shield modifie les réglages DNS du système et n'est pas un outil de confidentialité universel. Le DNS chiffré masque seulement les **domaines** consultés ; il ne chiffre pas le contenu des pages et ne masque pas votre IP publique. Les sites, les empreintes d'appareil et les caractéristiques du trafic peuvent encore révéler des informations.
 
-Le logiciel touche aux réglages réseau. La restauration est prévue pour être simple, mais mieux vaut repérer les boutons de secours de l'accueil avant de commencer. Si DNS Shield vous a rendu service, une étoile sur GitHub fait toujours plaisir.
+L'application touche aux réglages réseau. La récupération se veut à un clic, mais il reste utile de savoir où se trouve « Revenir au DNS automatique » avant de commencer. Si DNS Shield vous est utile, une étoile est toujours appréciée.

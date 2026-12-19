@@ -5,6 +5,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+#[cfg(test)]
+mod automation_tests;
 mod autostart;
 mod core;
 mod diagnose;
@@ -16,21 +18,22 @@ mod paths;
 mod probe;
 mod providers;
 mod proxy;
+mod ps_scripts;
 mod region;
 mod rules;
-mod ps_scripts;
 mod server;
 mod store;
 mod system_backend;
 mod update;
 mod util;
+mod watchdog;
 
 use core::Core;
 use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.2.0";
+pub const VERSION: &str = "1.3.0";
 
 #[derive(Default)]
 struct Args {
@@ -43,11 +46,15 @@ struct Args {
     verbose: bool,
     port: Option<u16>,
     data_dir: Option<std::path::PathBuf>,
+    watchdog_pid: Option<u32>,
 }
 
 fn parse_args() -> Args {
     let mut args = Args::default();
-    if std::env::var("DNSSHIELD_SIMULATE").map(|v| v.trim() == "1").unwrap_or(false) {
+    if std::env::var("DNSSHIELD_SIMULATE")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false)
+    {
         args.simulate = true;
     }
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -84,6 +91,12 @@ fn parse_args() -> Args {
                     i += 1;
                 }
             }
+            "--watchdog" => {
+                if let Some(v) = raw.get(i + 1).and_then(|s| s.trim().parse::<u32>().ok()) {
+                    args.watchdog_pid = Some(v);
+                    i += 1;
+                }
+            }
             "--version" | "-V" => {
                 println!("DNS Shield {}", VERSION);
                 std::process::exit(0);
@@ -91,7 +104,9 @@ fn parse_args() -> Args {
             "--help" | "-h" => {
                 println!("DNS Shield {} —— Windows 级加密 DNS（DoH）控制台", VERSION);
                 println!("用法：DNSShield [--simulate] [--no-elevate] [--no-tray] [--serve] [--port N] [--data-dir PATH] [--verbose]");
-                println!("  --simulate      模拟演示模式（内存模拟系统 DNS，不修改任何真实系统设置）");
+                println!(
+                    "  --simulate      模拟演示模式（内存模拟系统 DNS，不修改任何真实系统设置）"
+                );
                 println!("  --no-elevate    不请求管理员权限（只读查看 / 演示）");
                 println!("  --no-tray       不创建系统托盘图标（关闭窗口即退出程序）");
                 println!("  --no-window     启动后不自动打开控制台窗口");
@@ -128,8 +143,14 @@ fn relaunch_elevated() -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let exe_wide: Vec<u16> = exe.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let exe_wide: Vec<u16> = exe
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let arg_text = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
     let args_wide: Vec<u16> = arg_text.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
@@ -137,7 +158,11 @@ fn relaunch_elevated() -> bool {
             None,
             windows::core::w!("runas"),
             PCWSTR(exe_wide.as_ptr()),
-            if arg_text.is_empty() { PCWSTR::null() } else { PCWSTR(args_wide.as_ptr()) },
+            if arg_text.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(args_wide.as_ptr())
+            },
             PCWSTR::null(),
             SW_SHOWNORMAL,
         );
@@ -176,13 +201,24 @@ fn acquire_single_instance(name: &str) -> MutexState {
 /// 尝试通知已运行的实例显示主窗口。
 fn wake_existing_instance(data_dir: &std::path::Path) -> bool {
     let rt_path = paths::runtime_file(data_dir);
-    let Ok(text) = std::fs::read_to_string(&rt_path) else { return false };
-    let Ok(data) = serde_json::from_str::<serde_json::Value>(&text) else { return false };
-    let Some(port) = data.get("port").and_then(|v| v.as_u64()) else { return false };
-    let Some(token) = data.get("token").and_then(|v| v.as_str()) else { return false };
+    let Ok(text) = std::fs::read_to_string(&rt_path) else {
+        return false;
+    };
+    let Ok(data) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let Some(port) = data.get("port").and_then(|v| v.as_u64()) else {
+        return false;
+    };
+    let Some(token) = data.get("token").and_then(|v| v.as_str()) else {
+        return false;
+    };
     let addr = format!("127.0.0.1:{}", port);
-    let Ok(addr_sa) = addr.parse::<std::net::SocketAddr>() else { return false };
-    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr_sa, Duration::from_millis(800)) else {
+    let Ok(addr_sa) = addr.parse::<std::net::SocketAddr>() else {
+        return false;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr_sa, Duration::from_millis(800))
+    else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
@@ -211,7 +247,9 @@ fn attach_parent_console_if_needed() {
             "--serve" | "--version" | "-V" | "--help" | "-h" | "--verbose" | "-v"
         ) || a.starts_with("--port=")
             || a.starts_with("--data-dir=")
-    }) || std::env::var("DNSSHIELD_LOG_STDERR").map(|v| v == "1").unwrap_or(false);
+    }) || std::env::var("DNSSHIELD_LOG_STDERR")
+        .map(|v| v == "1")
+        .unwrap_or(false);
     if !needs_console {
         return;
     }
@@ -238,6 +276,12 @@ fn main() {
     logging::init(&log_path);
     let log_file = log_path.to_string_lossy().to_string();
 
+    // 看门狗模式：不创建窗口、不请求提权（由已提权的主进程启动，继承权限），只监控主进程并在异常退出后恢复 DNS。
+    if let Some(pid) = args.watchdog_pid {
+        watchdog::run_watchdog(pid, data_dir, log_file);
+        return;
+    }
+
     // 请求管理员权限（以便修改系统 DNS 设置）
     #[cfg(windows)]
     {
@@ -245,7 +289,12 @@ fn main() {
             if relaunch_elevated() {
                 std::process::exit(0);
             } else {
-                logging::log_line(&log_file, "WARN", "main", "用户取消了管理员权限请求，继续以普通权限启动（只读/演示）");
+                logging::log_line(
+                    &log_file,
+                    "WARN",
+                    "main",
+                    "用户取消了管理员权限请求，继续以普通权限启动（只读/演示）",
+                );
             }
         }
     }
@@ -255,9 +304,19 @@ fn main() {
     {
         if !args.autostart && !args.simulate && !args.serve && is_admin() {
             match autostart::repair_stale_task() {
-                Ok(true) => logging::log_line(&log_file, "INFO", "main", "开机启动任务路径已自动更新为当前程序位置"),
+                Ok(true) => logging::log_line(
+                    &log_file,
+                    "INFO",
+                    "main",
+                    "开机启动任务路径已自动更新为当前程序位置",
+                ),
                 Ok(false) => {}
-                Err(e) => logging::log_line(&log_file, "WARN", "main", &format!("检查开机启动任务路径失败：{}", e)),
+                Err(e) => logging::log_line(
+                    &log_file,
+                    "WARN",
+                    "main",
+                    &format!("检查开机启动任务路径失败：{}", e),
+                ),
             }
         }
     }
@@ -278,20 +337,35 @@ fn main() {
             MutexState::AlreadyRunning => {
                 if args.autostart {
                     // 开机自启时程序已经在运行了（比如用户手动开过），不用再去唤起窗口。
-                    logging::log_line(&log_file, "INFO", "main", "开机自启：已有实例在运行，本次静默退出");
+                    logging::log_line(
+                        &log_file,
+                        "INFO",
+                        "main",
+                        "开机自启：已有实例在运行，本次静默退出",
+                    );
                 } else {
-                logging::log_line(&log_file, "INFO", "main", "检测到已有 DNS Shield 实例，尝试唤起主窗口");
-                let mut ok = false;
-                for _ in 0..10 {
-                    if wake_existing_instance(&data_dir) {
-                        ok = true;
-                        break;
+                    logging::log_line(
+                        &log_file,
+                        "INFO",
+                        "main",
+                        "检测到已有 DNS Shield 实例，尝试唤起主窗口",
+                    );
+                    let mut ok = false;
+                    for _ in 0..10 {
+                        if wake_existing_instance(&data_dir) {
+                            ok = true;
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
                     }
-                    std::thread::sleep(Duration::from_millis(250));
-                }
-                if !ok {
-                    logging::log_line(&log_file, "WARN", "main", "未能联系到已有实例（可能仍在启动）");
-                }
+                    if !ok {
+                        logging::log_line(
+                            &log_file,
+                            "WARN",
+                            "main",
+                            "未能联系到已有实例（可能仍在启动）",
+                        );
+                    }
                 }
             }
             MutexState::Unknown => {
@@ -350,10 +424,16 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
         "simulated": core.simulated,
     });
     let _ = std::fs::write(paths::runtime_file(&data_dir), rt.to_string());
-    logging::log_line(&log_file, "INFO", "server", &format!("本地控制台已启动：http://127.0.0.1:{}/", handle.port));
+    logging::log_line(
+        &log_file,
+        "INFO",
+        "server",
+        &format!("本地控制台已启动：http://127.0.0.1:{}/", handle.port),
+    );
 
     // 启动后后台检查 GitHub 最新版本；有新版本时前端会提示更新。
-    update::start_auto_check();
+    let core_for_update = core.clone();
+    update::start_auto_check(move || core_for_update.rules_proxy_endpoint());
     let core_rules = core.clone();
     rules::start_auto_update(move || core_rules.rules_proxy_endpoint());
 
@@ -364,8 +444,16 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
         let tray_enabled = !args.no_tray;
         let res = app::run_desktop(core_desktop, url, tray_enabled, args.autostart);
         if let Err(e) = res {
-            logging::log_line(&log_file, "ERROR", "window", &format!("桌面窗口启动失败：{}", e));
-            eprintln!("桌面窗口启动失败：{}\n本地控制台仍在运行：请检查 WebView2 运行时是否已安装。", e);
+            logging::log_line(
+                &log_file,
+                "ERROR",
+                "window",
+                &format!("桌面窗口启动失败：{}", e),
+            );
+            eprintln!(
+                "桌面窗口启动失败：{}\n本地控制台仍在运行：请检查 WebView2 运行时是否已安装。",
+                e
+            );
         }
     }
 

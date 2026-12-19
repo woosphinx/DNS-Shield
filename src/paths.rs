@@ -22,7 +22,10 @@ pub fn data_dir() -> PathBuf {
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
         if !profile.trim().is_empty() {
-            return PathBuf::from(&profile).join("AppData").join("Roaming").join("DnsShield");
+            return PathBuf::from(&profile)
+                .join("AppData")
+                .join("Roaming")
+                .join("DnsShield");
         }
     }
     std::env::current_exe()

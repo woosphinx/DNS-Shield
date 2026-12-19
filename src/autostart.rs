@@ -83,7 +83,9 @@ fn normalize_path(s: &str) -> String {
 fn current_exe_string() -> String {
     let exe = std::env::current_exe().unwrap_or_default();
     let exe = exe.canonicalize().unwrap_or(exe);
-    exe.to_string_lossy().trim_start_matches(r"\\?\").to_string()
+    exe.to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_string()
 }
 
 fn friendly_error(raw: &str) -> String {
@@ -91,7 +93,8 @@ fn friendly_error(raw: &str) -> String {
     if lower.contains("access is denied") || raw.contains("拒绝访问") {
         "没有权限设置开机启动，请用管理员身份运行 DNS Shield 再试".to_string()
     } else if lower.contains("cannot find the file") || lower.contains("找不到") {
-        "系统里找不到任务计划程序（schtasks / ScheduledTasks），这个 Windows 可能被精简过".to_string()
+        "系统里找不到任务计划程序（schtasks / ScheduledTasks），这个 Windows 可能被精简过"
+            .to_string()
     } else if raw.trim().is_empty() {
         "Windows 没有说明原因".to_string()
     } else {
@@ -100,7 +103,12 @@ fn friendly_error(raw: &str) -> String {
 }
 
 fn parse_result(out: &str) -> Result<Value, String> {
-    let line = out.lines().rev().map(|l| l.trim()).find(|l| l.starts_with('{')).unwrap_or("");
+    let line = out
+        .lines()
+        .rev()
+        .map(|l| l.trim())
+        .find(|l| l.starts_with('{'))
+        .unwrap_or("");
     serde_json::from_str::<Value>(line).map_err(|e| format!("系统返回的内容看不懂：{}", e))
 }
 
@@ -108,6 +116,21 @@ fn run_script(script: &str, extra_envs: &[(&str, String)]) -> Result<String, Str
     let mut envs: Vec<(&str, String)> = vec![("DNSHIELD_TASK_NAME", TASK_NAME.to_string())];
     envs.extend(extra_envs.iter().cloned());
     run_powershell_with_env(script, &envs, 15.0)
+}
+
+/// 后台查询还没回来时给前端的占位状态，避免读取主状态时被 PowerShell 探测卡住。
+pub fn loading_state() -> Value {
+    json!({
+        "supported": cfg!(windows),
+        "enabled": false,
+        "provider": Value::Null,
+        "task_name": TASK_NAME,
+        "task_args": "",
+        "exe": current_exe_string(),
+        "exe_matches": true,
+        "detail": "正在检查开机启动状态…",
+        "error": Value::Null,
+    })
 }
 
 /// 读取当前的开机启动状态。非 Windows 或探测失败时返回 supported=false / enabled=false，
@@ -144,7 +167,13 @@ pub fn status() -> Value {
                 ""
             };
             let enabled = has_task || run_key;
-            let exe_matches = if has_task { task_ok } else if run_key { run_ok } else { true };
+            let exe_matches = if has_task {
+                task_ok
+            } else if run_key {
+                run_ok
+            } else {
+                true
+            };
             let detail = if !enabled {
                 "关闭。打开后，每次登录 Windows 会在托盘自动启动 DNS Shield，不弹窗。"
             } else if !exe_matches {
@@ -192,7 +221,9 @@ pub fn enable() -> Result<(), String> {
     if v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
         Ok(())
     } else {
-        Err(friendly_error(v.get("error").and_then(|x| x.as_str()).unwrap_or("")))
+        Err(friendly_error(
+            v.get("error").and_then(|x| x.as_str()).unwrap_or(""),
+        ))
     }
 }
 
@@ -240,7 +271,9 @@ pub fn disable() -> Result<(), String> {
     if v.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
         Ok(())
     } else {
-        Err(friendly_error(v.get("error").and_then(|x| x.as_str()).unwrap_or("")))
+        Err(friendly_error(
+            v.get("error").and_then(|x| x.as_str()).unwrap_or(""),
+        ))
     }
 }
 

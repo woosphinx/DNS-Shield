@@ -52,7 +52,11 @@ fn rotate_if_needed(state: &mut LoggerState) {
         let _ = std::fs::rename(backup(n), backup(n + 1));
     }
     let _ = std::fs::rename(&path, backup(1));
-    state.file = OpenOptions::new().create(true).append(true).open(&path).ok();
+    state.file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .ok();
 }
 
 pub fn log_line(path: &str, level: &str, target: &str, msg: &str) {
@@ -81,7 +85,9 @@ pub fn log_line(path: &str, level: &str, target: &str, msg: &str) {
         let _ = f.flush();
     }
     if VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
-        || std::env::var("DNSSHIELD_LOG_STDERR").map(|v| v == "1").unwrap_or(false)
+        || std::env::var("DNSSHIELD_LOG_STDERR")
+            .map(|v| v == "1")
+            .unwrap_or(false)
     {
         eprint!("{}", line);
     }

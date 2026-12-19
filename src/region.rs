@@ -45,7 +45,12 @@ fn dns_query_a(server: &str, host: &str, timeout: Duration) -> Vec<String> {
 
 fn resolve_ipv4(host: &str) -> Vec<String> {
     let mut ips: Vec<String> = Vec::new();
-    for server in ["223.5.5.5:53", "114.114.114.114:53", "1.1.1.1:53", "8.8.8.8:53"] {
+    for server in [
+        "223.5.5.5:53",
+        "114.114.114.114:53",
+        "1.1.1.1:53",
+        "8.8.8.8:53",
+    ] {
         for ip in dns_query_a(server, host, Duration::from_millis(900)) {
             if ip.parse::<std::net::Ipv4Addr>().is_ok() && !ips.contains(&ip) {
                 ips.push(ip);
@@ -87,7 +92,8 @@ fn decode_chunked(body: &[u8]) -> Result<Vec<u8>, String> {
         };
         let line = String::from_utf8_lossy(&body[pos..pos + rel]);
         let size_text = line.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16).map_err(|_| "chunked 长度非法".to_string())?;
+        let size =
+            usize::from_str_radix(size_text, 16).map_err(|_| "chunked 长度非法".to_string())?;
         pos += rel + 2;
         if size == 0 {
             break;
@@ -104,7 +110,13 @@ fn decode_chunked(body: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn http_get(host: &str, port: u16, use_tls: bool, path: &str, timeout_ms: u64) -> Result<String, String> {
+fn http_get(
+    host: &str,
+    port: u16,
+    use_tls: bool,
+    path: &str,
+    timeout_ms: u64,
+) -> Result<String, String> {
     let ips = resolve_ipv4(host);
     if ips.is_empty() {
         return Err(format!("无法解析 {}", host));
@@ -116,7 +128,9 @@ fn http_get(host: &str, port: u16, use_tls: bool, path: &str, timeout_ms: u64) -
         if rem.is_zero() {
             break;
         }
-        let addr: SocketAddr = format!("{}:{}", ip, port).parse().map_err(|e| format!("地址非法：{}", e))?;
+        let addr: SocketAddr = format!("{}:{}", ip, port)
+            .parse()
+            .map_err(|e| format!("地址非法：{}", e))?;
         let tcp = match TcpStream::connect_timeout(&addr, rem.min(Duration::from_millis(1400))) {
             Ok(s) => s,
             Err(e) => {
@@ -226,7 +240,9 @@ fn http_get(host: &str, port: u16, use_tls: bool, path: &str, timeout_ms: u64) -
             last_err = format!("HTTP {}", status);
             continue;
         }
-        let chunked = headers.to_ascii_lowercase().contains("transfer-encoding: chunked");
+        let chunked = headers
+            .to_ascii_lowercase()
+            .contains("transfer-encoding: chunked");
         let mut body = raw[header_end + 4..].to_vec();
         if chunked {
             match decode_chunked(&body) {
@@ -239,7 +255,11 @@ fn http_get(host: &str, port: u16, use_tls: bool, path: &str, timeout_ms: u64) -
         }
         return Ok(String::from_utf8_lossy(&body).to_string());
     }
-    Err(if last_err.is_empty() { "请求失败".into() } else { last_err })
+    Err(if last_err.is_empty() {
+        "请求失败".into()
+    } else {
+        last_err
+    })
 }
 
 fn valid_hit(cc: &str, country: &str, ip: &str, source: &'static str) -> Result<GeoHit, String> {
@@ -253,7 +273,11 @@ fn valid_hit(cc: &str, country: &str, ip: &str, source: &'static str) -> Result<
     }
     Ok(GeoHit {
         country_code: cc,
-        country: if country.trim().is_empty() { "未知".into() } else { country.trim().to_string() },
+        country: if country.trim().is_empty() {
+            "未知".into()
+        } else {
+            country.trim().to_string()
+        },
         ip,
         source,
     })
@@ -271,7 +295,11 @@ fn fetch_geo(source: &'static str) -> Result<GeoHit, String> {
             )?;
             let v: Value = serde_json::from_str(&text).map_err(|e| format!("JSON: {}", e))?;
             if v.get("status").and_then(|x| x.as_str()) != Some("success") {
-                return Err(v.get("message").and_then(|x| x.as_str()).unwrap_or("查询失败").to_string());
+                return Err(v
+                    .get("message")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("查询失败")
+                    .to_string());
             }
             valid_hit(
                 v.get("countryCode").and_then(|x| x.as_str()).unwrap_or(""),
@@ -316,7 +344,11 @@ fn fetch_geo(source: &'static str) -> Result<GeoHit, String> {
             if ip.is_empty() {
                 return Err("未返回 IP".into());
             }
-            if text.contains("中国") && !text.contains("香港") && !text.contains("澳门") && !text.contains("台湾") {
+            if text.contains("中国")
+                && !text.contains("香港")
+                && !text.contains("澳门")
+                && !text.contains("台湾")
+            {
                 Ok(GeoHit {
                     country_code: "CN".into(),
                     country: "中国".into(),
@@ -360,7 +392,11 @@ fn detect_live() -> Result<GeoHit, String> {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    Err(if last_err.is_empty() { "所有地理查询接口均超时".into() } else { last_err })
+    Err(if last_err.is_empty() {
+        "所有地理查询接口均超时".into()
+    } else {
+        last_err
+    })
 }
 
 static CACHE: OnceLock<Mutex<Option<(Instant, Value)>>> = OnceLock::new();
@@ -402,7 +438,11 @@ pub fn detect(force: bool) -> Value {
         if let Ok(guard) = mutex.lock() {
             if let Some((at, val)) = guard.as_ref() {
                 let ok = val.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                let ttl = if ok { Duration::from_secs(90) } else { Duration::from_secs(30) };
+                let ttl = if ok {
+                    Duration::from_secs(90)
+                } else {
+                    Duration::from_secs(30)
+                };
                 if at.elapsed() < ttl {
                     let mut cloned = val.clone();
                     if let Some(obj) = cloned.as_object_mut() {
@@ -415,7 +455,11 @@ pub fn detect(force: bool) -> Value {
     }
     let value = match detect_live() {
         Ok(hit) => build_value(Some(hit), None, false),
-        Err(e) => build_value(None, Some(format!("无法判断当前公网出口所在地：{}", e)), false),
+        Err(e) => build_value(
+            None,
+            Some(format!("无法判断当前公网出口所在地：{}", e)),
+            false,
+        ),
     };
     if let Ok(mut guard) = mutex.lock() {
         *guard = Some((Instant::now(), value.clone()));
@@ -430,9 +474,17 @@ mod tests {
     #[test]
     fn live_region_detection_returns_country() {
         let v = detect(true);
-        assert_eq!(v.get("ok").and_then(|x| x.as_bool()), Some(true), "region detect failed: {}", v);
+        assert_eq!(
+            v.get("ok").and_then(|x| x.as_bool()),
+            Some(true),
+            "region detect failed: {}",
+            v
+        );
         let cc = v.get("country_code").and_then(|x| x.as_str()).unwrap_or("");
         assert_eq!(cc.len(), 2);
-        assert!(v.get("is_mainland_china").and_then(|x| x.as_bool()).is_some());
+        assert!(v
+            .get("is_mainland_china")
+            .and_then(|x| x.as_bool())
+            .is_some());
     }
 }
