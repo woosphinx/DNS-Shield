@@ -1111,6 +1111,87 @@ select.input option { background: #0e1a30; color: var(--text); }
 .home-hero .dns-power-state { font-size: 13px; }
 .home-hero .power-switch { min-width: 98px; }
 
+/* 首页 DNS 模式与节点选择 */
+.home-route-card {
+  margin-bottom: 12px;
+  padding: 13px 16px 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: linear-gradient(165deg, rgba(19, 33, 58, 0.82), rgba(9, 18, 36, 0.86));
+  box-shadow: var(--shadow);
+}
+.home-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.home-route-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+.home-route-title .ico { width: 16px; height: 16px; color: var(--cyan); flex: none; }
+.home-mode-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.home-mode-pill.good { background: rgba(52, 211, 153, 0.12); color: #8ff5d3; }
+.home-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(15, 23, 42, 0.4);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.home-mode-btn:hover { border-color: rgba(56, 189, 248, 0.4); color: #fff; }
+.home-mode-btn.is-on { border-color: rgba(56, 189, 248, 0.45); background: rgba(56, 189, 248, 0.12); color: #dff6ff; }
+.home-mode-btn .ico { width: 14px; height: 14px; }
+.home-dns-row { display: flex; align-items: center; gap: 12px; }
+.home-dns-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.home-dns-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+.home-dns-tag.cn { color: #7dd3fc; }
+.home-dns-tag.intl { color: #c4b5fd; }
+.home-dns-pick select { width: 100%; min-width: 0; }
+.home-dns-pick small { font-size: 11px; color: var(--text-3); }
+.home-dns-arrow { flex: none; padding-top: 16px; color: var(--text-3); font-size: 16px; }
+@media (max-width: 700px) {
+  .home-route-head { flex-wrap: wrap; }
+  .home-dns-row { flex-direction: column; align-items: stretch; }
+  .home-dns-arrow { display: none; }
+}
+
 .home-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

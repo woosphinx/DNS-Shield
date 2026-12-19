@@ -42,6 +42,7 @@
     lpProvider: '',
     lpMode: '',
     lpDomestic: '',
+    homeSingleProvider: '',
     lpUnknownPolicy: '',
     advancedOpen: false,
     regionInfo: null,
@@ -159,7 +160,16 @@
     }
     if (!ui.lpMode) {
       const lp = S.local_proxy || {};
-      ui.lpMode = (lp.mode === 'split' || lp.mode === 'single') ? lp.mode : 'single';
+      const st = S.status || {};
+      ui.lpMode = (st.mode === 'local' && lp.mode === 'single') ? 'single' : 'split';
+    }
+    if (!ui.homeSingleProvider) {
+      const ps = S.providers || [];
+      const has = (id) => !!(id && ps.some((p) => p.id === id));
+      const lp = S.local_proxy || {};
+      const st = S.status || {};
+      const candidates = [st.active_provider, lp.domestic_provider_id, lp.foreign_provider_id, lp.upstream_provider_id, 'alidns'];
+      ui.homeSingleProvider = candidates.find(has) || ((ps[0] && ps[0].id) || 'alidns');
     }
     if (!ui.lpDomestic) {
       const ps = S.providers || [];
@@ -958,6 +968,101 @@
       .join('');
   }
 
+  function singleProviderOptions(selected) {
+    return (S.providers || [])
+      .map((p) => '<option value="' + p.id + '"' + (selected === p.id ? ' selected' : '') + '>' + esc(T(p.name)) + '</option>')
+      .join('');
+  }
+
+  function homeSingleProviderId() {
+    const ps = (S && S.providers) || [];
+    const has = (id) => !!(id && ps.some((p) => p.id === id));
+    if (has(ui.homeSingleProvider)) return ui.homeSingleProvider;
+    const lp = (S && S.local_proxy) || {};
+    const st = (S && S.status) || {};
+    const candidates = [st.active_provider, lp.domestic_provider_id, lp.foreign_provider_id, lp.upstream_provider_id, 'alidns'];
+    return candidates.find(has) || ((ps[0] && ps[0].id) || 'alidns');
+  }
+
+  function homeApplySingle() {
+    if (ui.busy || !S) return;
+    const pid = homeSingleProviderId();
+    const prov = providerById(pid);
+    if (!prov) {
+      toast('warn', T('先选一个 DNS 服务商'), T('单点模式需要选择一个加密 DNS 服务商'));
+      return;
+    }
+    const st = S.status || {};
+    if (!isLocalMode() && st.active_provider === pid && protectionOn()) {
+      render();
+      return;
+    }
+    if (prov.region === 'cn') {
+      applyProvider(pid, { auto: true });
+      return;
+    }
+    if (!proxyUsable(S.proxy || {})) {
+      ui.overlay = {
+        type: 'confirm',
+        icon: 'route',
+        title: T('单点模式使用境外 DNS 需要先配置代理'),
+        desc: T('请先到「代理与诊断」配置本地代理或透明代理；也可以先选 AliDNS、DNSPod 等国内 DNS。'),
+        confirmLabel: T('去代理与诊断'),
+        cancelLabel: T('取消'),
+        onConfirm: () => { closeOverlay(); setPage('proxy'); },
+      };
+      render();
+      return;
+    }
+    ui.lpMode = 'single';
+    ui.lpProvider = pid;
+    lpApply();
+  }
+
+  function toggleHomeMode() {
+    if (ui.busy || !S) return;
+    const lp = S.local_proxy || {};
+    const runningLocal = !!lp.running || isLocalMode();
+    const activeNative = !!(S.status && S.status.active_provider && S.status.encrypted);
+    if (ui.lpMode === 'single') {
+      ui.lpMode = 'split';
+      const cur = providerById(homeSingleProviderId());
+      if (cur) {
+        if (cur.region === 'cn') ui.lpDomestic = cur.id;
+        else ui.lpProvider = cur.id;
+      }
+      if (runningLocal || protectionOn()) {
+        if (!proxyUsable(S.proxy || {})) {
+          render();
+          ui.overlay = {
+            type: 'confirm',
+            icon: 'route',
+            title: T('智能分流需要先配置代理'),
+            desc: T('请先到「代理与诊断」配置本地代理或透明代理，再使用智能分流。'),
+            confirmLabel: T('去代理与诊断'),
+            cancelLabel: T('取消'),
+            onConfirm: () => { closeOverlay(); setPage('proxy'); },
+          };
+          render();
+          return;
+        }
+        lpApply();
+      } else {
+        render();
+      }
+      return;
+    }
+    const prevDomestic = lp.domestic_provider_id || ui.lpDomestic;
+    ui.lpMode = 'single';
+    if (providerById(prevDomestic)) ui.homeSingleProvider = prevDomestic;
+    if (!runningLocal && !activeNative) {
+      render();
+      return;
+    }
+    render();
+    homeApplySingle();
+  }
+
   function renderHomePage() {
     const el = $('#page-home');
     if (!el) return;
@@ -1064,9 +1169,9 @@
 
     const domId = ui.lpDomestic || lp.domestic_provider_id || 'alidns';
     const forId = ui.lpProvider || lp.foreign_provider_id || lp.upstream_provider_id || 'cloudflare';
+    const homeSingleId = homeSingleProviderId();
+    const splitView = ui.lpMode !== 'single';
     const lpUnknown = normUnknownPolicy(ui.lpUnknownPolicy || lp.unknown_policy);
-    const lpCanEnable = localRunning || proxyOk;
-    const applyLabel = (localRunning && actualSplit) ? T('应用更改') : T('开启智能分流');
     const proxyStateHtml = proxyOk
       ? (isTrans
         ? (tp.verified
@@ -1076,23 +1181,41 @@
           ? '<span class="home-proxy-state warn">' + icon('alert') + T('本地代理 · 代理路径未验证') + '</span>'
           : '<span class="home-proxy-state ok">' + icon('check') + (T('代理已启用 · ') + esc(proxyDisplay(p))) + '</span>'))
       : '<span class="home-proxy-state warn">' + icon('alert') + T('代理未配置：可填本地代理，或到「代理与诊断」选透明代理') + '</span>';
-
-    const settingsCard = '<section class="panel-card home-panel">' +
-      '<div class="panel-head home-panel-head">' +
-        '<div class="panel-title">' + icon('route') + T('<h3>智能分流（高级）</h3>') +
-          ((localRunning && actualSplit) ? '<span class="pill good">' + icon('check') + T('运行中</span>') : '') +
+    const routeHint = '<div class="home-proxy-line home-route-hint">' + proxyStateHtml +
+      '<span class="home-policy-hint">' + T('未知域名：') + esc(unknownPolicyLabel(lpUnknown)) + '</span>' +
+      '<button class="link-btn home-link" type="button" data-action="nav" data-page="proxy">' + T('代理与诊断') + ' →</button>' +
+    '</div>';
+    const routeCard = '<section class="home-route-card' + (splitView ? '' : ' is-single') + '">' +
+      '<div class="home-route-head">' +
+        '<div class="home-route-title">' + icon('route') + '<span>' + T('DNS 选择') + '</span>' +
+          '<span class="home-mode-pill ' + (splitView ? 'good' : '') + '">' + T(splitView ? '智能分流' : '单点模式') + '</span>' +
         '</div>' +
-        T('<button class="btn btn-ghost btn-sm" type="button" data-action="nav" data-page="proxy">详细设置</button>') +
+        '<button class="home-mode-btn' + (splitView ? '' : ' is-on') + '" type="button" data-action="home-mode-toggle"' + (ui.busy ? ' disabled' : '') + '>' +
+          icon(splitView ? 'ban' : 'route') + esc(splitView ? T('不使用智能分流') : T('使用智能分流')) +
+        '</button>' +
       '</div>' +
-      '<div class="home-controls">' +
-        T('<label class="home-select"><span>国内 DNS</span><select class="input input-sm" data-lp-domestic') + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(domId, true) + '</select></label>' +
-        T('<label class="home-select"><span>国外 DNS</span><select class="input input-sm" data-lp-provider') + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(forId, false) + '</select></label>' +
-        '<button class="btn btn-primary btn-sm home-apply" type="button" data-action="lp-apply" data-mode="split"' + ((ui.busy || !lpCanEnable) ? ' disabled' : '') + ' title="' + (!lpCanEnable ? T('请先在「代理与诊断」里选本地代理或透明代理并保存') : '') + '">' + icon(localRunning ? 'refresh' : 'power') + esc(applyLabel) + '</button>' +
-      '</div>' +
-      '<div class="home-proxy-line">' + proxyStateHtml +
-        '<span class="home-policy-hint">' + T('未知域名：') + esc(unknownPolicyLabel(lpUnknown)) + '</span>' +
-        '<button class="link-btn home-link" type="button" data-action="nav" data-page="proxy">' + T('代理与诊断') + ' →</button>' +
-      '</div>' +
+      (splitView
+        ? '<div class="home-dns-row">' +
+            '<label class="home-dns-pick">' +
+              '<span class="home-dns-tag cn">' + T('国内 DNS') + '</span>' +
+              '<select class="input input-sm" data-home-domestic' + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(domId, true) + '</select>' +
+              '<small>' + T('国内域名直连') + '</small>' +
+            '</label>' +
+            '<span class="home-dns-arrow" aria-hidden="true">→</span>' +
+            '<label class="home-dns-pick">' +
+              '<span class="home-dns-tag intl">' + T('国际 DNS') + '</span>' +
+              '<select class="input input-sm" data-home-foreign' + (ui.busy ? ' disabled' : '') + '>' + compactProviderOptions(forId, false) + '</select>' +
+              '<small>' + T('国外域名经代理') + '</small>' +
+            '</label>' +
+          '</div>'
+        : '<div class="home-dns-row single">' +
+            '<label class="home-dns-pick full">' +
+              '<span class="home-dns-tag">' + T('单点 DNS') + '</span>' +
+              '<select class="input input-sm" data-home-single' + (ui.busy ? ' disabled' : '') + '>' + singleProviderOptions(homeSingleId) + '</select>' +
+              '<small>' + T('不做分流，所有域名都交给这一个 DNS') + '</small>' +
+            '</label>' +
+          '</div>') +
+      routeHint +
     '</section>';
 
     /* 高级信息默认折叠：普通用户不需要理解这些参数 */
@@ -1146,7 +1269,6 @@
         T('<button class="btn btn-ghost btn-sm" type="button" data-action="nav" data-page="proxy">代理与诊断</button>') +
       '</div>' +
       statsHtml +
-      settingsCard +
     '</div>';
 
     let html = '<div class="hero home-hero ' + heroClass + '">' +
@@ -1161,6 +1283,7 @@
       '<div class="hero-side">' + powerBox + '</div>' +
     '</div>';
 
+    html += routeCard;
     html += statusGrid;
     html += '<section class="panel-card home-panel home-advanced">' +
       '<button class="advanced-toggle" type="button" data-action="toggle-advanced" aria-expanded="' + (ui.advancedOpen ? 'true' : 'false') + '">' +
@@ -2123,6 +2246,10 @@
     }
     const p = S.proxy || {};
     const lp = S.local_proxy || {};
+    if (ui.lpMode === 'single') {
+      homeApplySingle();
+      return;
+    }
     if (proxyUsable(p)) {
       ui.lpMode = 'split';
       ui.lpDomestic = ui.lpDomestic || lp.domestic_provider_id || 'alidns';
@@ -3071,6 +3198,8 @@
         toggleDnsProtection();
       } else if (action === 'home-power-toggle') {
         homePowerToggle();
+      } else if (action === 'home-mode-toggle') {
+        toggleHomeMode();
       } else if (action === 'toggle-advanced') {
         ui.advancedOpen = !ui.advancedOpen;
         render();
@@ -3163,6 +3292,39 @@
       }
       if (t.hasAttribute && t.hasAttribute('data-proxy-test-provider')) {
         ui.proxyTestProvider = t.value || '';
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-home-domestic')) {
+        ui.lpDomestic = t.value || '';
+        ui.lpMode = 'split';
+        const lpNow = (S && S.local_proxy) || {};
+        if (lpNow.running && lpNow.mode === 'split' && !ui.busy) {
+          lpApply();
+        } else {
+          render();
+        }
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-home-foreign')) {
+        ui.lpProvider = t.value || '';
+        ui.lpMode = 'split';
+        const lpNow = (S && S.local_proxy) || {};
+        if (lpNow.running && lpNow.mode === 'split' && !ui.busy) {
+          lpApply();
+        } else {
+          render();
+        }
+        return;
+      }
+      if (t.hasAttribute && t.hasAttribute('data-home-single')) {
+        ui.homeSingleProvider = t.value || '';
+        ui.lpMode = 'single';
+        const runningNow = !!(S && S.status && (protectionOn() || ((S.local_proxy || {}).running || S.status.mode === 'local')));
+        if (runningNow && !ui.busy) {
+          homeApplySingle();
+        } else {
+          render();
+        }
         return;
       }
       if (t.hasAttribute && t.hasAttribute('data-lp-provider')) {
