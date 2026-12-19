@@ -140,7 +140,7 @@ No. It is the source IP the recursive resolver uses to reach an echo domain, sho
 Usually not. Configure a local HTTP / SOCKS5 proxy or transparent proxy / TUN under Proxy & diagnostics, then enable local DNS forwarding with an overseas upstream. The five domestic providers work directly with system-level encrypted DNS.
 
 **What if the network stops working after enabling it?**  
-Click **Restore automatic DNS** on the home screen or the emergency entry in the progress dialog; it restores system automatic DNS first. If the app cannot be opened, run the `netsh` command shown in the UI.
+Go to **DNS Settings** and click **Reset to DHCP (automatic)** or **Restore automatic DNS**, or use the emergency entry in the progress dialog; it restores system automatic DNS first. If the app cannot be opened, run the `netsh` command shown in the UI.
 
 **Does the app upload my data?**  
 No. There is no author server; configuration and logs stay locally under `%APPDATA%\DnsShield`. Update checks only request GitHub release metadata.
@@ -192,4 +192,4 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for project structure, CLI flags,
 
 DNS Shield changes system DNS settings; it is not a universal privacy tool. Encrypted DNS hides which **domains** you look up, but does not encrypt page contents or hide your public IP; websites, device fingerprints, and traffic patterns can still reveal information. WebRTC leak protection only stops browsers from exposing the public IP over non-proxied channels and does not replace a proxy or VPN.
 
-For a tool that changes system network settings, remember where **Restore automatic DNS** is before enabling it.
+For a tool that changes system network settings, remember where **Restore automatic DNS** and **Reset to DHCP (automatic)** are on the DNS Settings page before enabling it.

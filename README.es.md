@@ -140,7 +140,7 @@ No. Es la IP de origen que usa el resolutor recursivo para consultar un dominio 
 Normalmente no de forma directa. Configura un proxy local HTTP / SOCKS5 o un proxy transparente / TUN en Proxy y diagnóstico, activa el reenvío DNS local y elige un ascendente extranjero. Los cinco proveedores nacionales funcionan directamente con DoH del sistema.
 
 **¿Qué hago si después de activarlo no hay internet?**  
-Pulsa **Restaurar DNS automático** en la pantalla principal o la entrada de emergencia de la ventana de progreso; restaura primero el DNS automático del sistema. Si la aplicación no abre, usa el comando `netsh` que muestra la interfaz.
+Ve a **Ajustes de DNS** y pulsa **Volver a DHCP (automático)** o **Restaurar DNS automático**, o usa la entrada de emergencia de la ventana de progreso; restaura primero el DNS automático del sistema. Si la aplicación no abre, usa el comando `netsh` que muestra la interfaz.
 
 **¿La aplicación sube mis datos?**  
 No. No hay servidor del autor; la configuración y los registros se quedan en `%APPDATA%\DnsShield`. La comprobación de actualizaciones solo solicita los metadatos de GitHub Releases.
@@ -192,4 +192,4 @@ Consulta [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) para la estructura del proye
 
 DNS Shield modifica la configuración DNS del sistema; no es una herramienta de privacidad universal. El DNS cifrado oculta los **dominios** consultados, pero no cifra el contenido de las páginas ni oculta la IP pública; los sitios, las huellas del dispositivo y los patrones de tráfico aún pueden revelar información. La protección WebRTC solo impide que el navegador exponga la IP pública por canales sin proxy y no sustituye a un proxy o una VPN.
 
-Como la herramienta toca ajustes de red del sistema, recuerda dónde está **Restaurar DNS automático** antes de activarla.
+Como la herramienta toca ajustes de red del sistema, recuerda dónde están **Restaurar DNS automático** y **Volver a DHCP (automático)** en la página Ajustes de DNS antes de activarla.

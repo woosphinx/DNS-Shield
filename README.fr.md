@@ -140,7 +140,7 @@ Non. C'est l'IP source utilisée par le résolveur récursif pour joindre un dom
 Généralement pas en direct. Configurez un proxy local HTTP / SOCKS5 ou un proxy transparent / TUN dans Proxy et diagnostic, puis activez la redirection DNS locale avec un amont étranger. Les cinq fournisseurs nationaux fonctionnent directement en DoH système.
 
 **Que faire si le réseau ne fonctionne plus après activation ?**  
-Cliquez sur **Rétablir le DNS automatique** sur l'accueil ou l'entrée d'urgence de la fenêtre de progression ; le DNS automatique système est restauré en priorité. Si l'application ne s'ouvre pas, utilisez la commande `netsh` indiquée dans l'interface.
+Allez dans **Paramètres DNS** et cliquez sur **Revenir à DHCP (automatique)** ou **Rétablir le DNS automatique**, ou utilisez l'entrée d'urgence de la fenêtre de progression ; le DNS automatique système est restauré en priorité. Si l'application ne s'ouvre pas, utilisez la commande `netsh` indiquée dans l'interface.
 
 **L'application envoie-t-elle mes données ?**  
 Non. Aucun serveur de l'auteur ; configuration et journaux restent localement dans `%APPDATA%\DnsShield`. La vérification de mise à jour ne demande que les métadonnées GitHub Releases.
@@ -192,4 +192,4 @@ Voir [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) pour la structure du projet, les
 
 DNS Shield modifie la configuration DNS du système ; ce n'est pas un outil de confidentialité universel. Le DNS chiffré masque les **domaines** interrogés, mais ne chiffre pas le contenu des pages et ne masque pas l'IP publique ; sites, empreintes d'appareil et motifs de trafic peuvent encore révéler des informations. La protection WebRTC empêche seulement le navigateur d'exposer l'IP publique par des canaux non proxifiés et ne remplace ni proxy ni VPN.
 
-Comme l'outil touche aux réglages réseau du système, retenez l'emplacement de **Rétablir le DNS automatique** avant de l'activer.
+Comme l'outil touche aux réglages réseau du système, retenez l'emplacement de **Rétablir le DNS automatique** et **Revenir à DHCP (automatique)** sur la page Paramètres DNS avant de l'activer.
