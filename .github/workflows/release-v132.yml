@@ -1,0 +1,43 @@
+name: release-v132
+on:
+  push:
+    paths:
+      - '.release/trigger-v132.txt'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source and assets
+        run: |
+          mkdir -p /tmp/assets
+          curl -fL --retry 3 -o /tmp/src.zip 'https://aka.doubaocdn.com/s/7VUqSmURlr'
+          curl -fL --retry 3 -o /tmp/assets/DNSShield-v1.3.2-windows-x64.zip 'https://aka.doubaocdn.com/s/HKLskWnks5'
+          curl -fL --retry 3 -o /tmp/assets/DNSShield.exe 'https://aka.doubaocdn.com/s/Nnw7FXCW0H'
+          curl -fL --retry 3 -o /tmp/assets/WebView2Loader.dll 'https://aka.doubaocdn.com/s/7Y8ZH5YmCF'
+          curl -fL --retry 3 -o /tmp/assets/dnsshield-source-v1.3.2.zip 'https://aka.doubaocdn.com/s/7VUqSmURlr'
+          curl -fL --retry 3 -o /tmp/assets/RELEASE_NOTES_v1.3.2.md 'https://aka.doubaocdn.com/s/usT3EbFqeA'
+      - name: Overlay source into repository
+        run: |
+          rm -rf /tmp/src && mkdir -p /tmp/src && unzip -q /tmp/src.zip -d /tmp/src
+          rsync -a /tmp/src/ ./ --exclude '.github/workflows/release-v132.yml' --exclude '.release/trigger-v132.txt'
+      - name: Commit changes
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet || git commit -m 'release: v1.3.2 (idle UI rendering optimization)'
+          git push origin main
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.3.2 >/dev/null 2>&1; then
+            gh release edit v1.3.2 --title 'DNS Shield v1.3.2' --notes-file /tmp/assets/RELEASE_NOTES_v1.3.2.md
+            gh release upload v1.3.2 /tmp/assets/DNSShield-v1.3.2-windows-x64.zip /tmp/assets/DNSShield.exe /tmp/assets/WebView2Loader.dll /tmp/assets/dnsshield-source-v1.3.2.zip --clobber
+          else
+            gh release create v1.3.2 /tmp/assets/DNSShield-v1.3.2-windows-x64.zip /tmp/assets/DNSShield.exe /tmp/assets/WebView2Loader.dll /tmp/assets/dnsshield-source-v1.3.2.zip --title 'DNS Shield v1.3.2' --notes-file /tmp/assets/RELEASE_NOTES_v1.3.2.md
+          fi
