@@ -1,0 +1,39 @@
+name: release-v132b
+on:
+  push:
+    paths:
+      - '.release/trigger-v132b.txt'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source and assets
+        run: |
+          mkdir -p /tmp/assets
+          curl -fL --retry 3 -o /tmp/src.zip 'https://aka.doubaocdn.com/s/8F3bHDH7AV'
+          curl -fL --retry 3 -o /tmp/assets/DNSShield-v1.3.2-windows-x64.zip 'https://aka.doubaocdn.com/s/1AVLaZIQJN'
+          curl -fL --retry 3 -o /tmp/assets/DNSShield.exe 'https://aka.doubaocdn.com/s/v93ttkk3uQ'
+          curl -fL --retry 3 -o /tmp/assets/WebView2Loader.dll 'https://aka.doubaocdn.com/s/7Y8ZH5YmCF'
+          curl -fL --retry 3 -o /tmp/assets/dnsshield-source-v1.3.2.zip 'https://aka.doubaocdn.com/s/8F3bHDH7AV'
+          curl -fL --retry 3 -o /tmp/assets/RELEASE_NOTES_v1.3.2.md 'https://aka.doubaocdn.com/s/usT3EbFqeA'
+      - name: Overlay source into repository
+        run: |
+          rm -rf /tmp/src && mkdir -p /tmp/src && unzip -q /tmp/src.zip -d /tmp/src
+          rsync -a /tmp/src/ ./ --exclude '.github/workflows/release-v132.yml' --exclude '.github/workflows/release-v132b.yml' --exclude '.release/trigger-v132.txt' --exclude '.release/trigger-v132b.txt'
+      - name: Commit changes
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet || git commit -m 'fix: set runtime VERSION constant to 1.3.2'
+          git push origin main
+      - name: Update GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit v1.3.2 --title 'DNS Shield v1.3.2' --notes-file /tmp/assets/RELEASE_NOTES_v1.3.2.md
+          gh release upload v1.3.2 /tmp/assets/DNSShield-v1.3.2-windows-x64.zip /tmp/assets/DNSShield.exe /tmp/assets/WebView2Loader.dll /tmp/assets/dnsshield-source-v1.3.2.zip --clobber
