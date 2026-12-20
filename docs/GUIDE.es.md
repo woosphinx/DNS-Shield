@@ -189,7 +189,7 @@ Usa esta página cuando quieras que los dominios nacionales usen DNS nacional y 
 4. Pulsa **Activar split inteligente** (o **Aplicar configuración de split** si ya está activo) y espera a que termine el progreso.
 5. Primero comprueba el ascendente nacional y el proxy, después apunta el DNS del sistema al reenvío local. Inicio mostrará **Split inteligente activado**.
 
-![Configuración del reenvío DNS local](screenshots/13-local-dns-config.png)
+![Configuración del reenvío de DNS local](screenshots/13-local-dns-config.png)
 
 ### 6.3 Detalles de ejecución y actualización de reglas
 
@@ -251,7 +251,7 @@ Mientras el split inteligente está activo, no hace falta entrar aquí cada vez:
 
 - Cerrar la ventana solo la oculta en la bandeja del sistema; la protección DNS sigue activa.
 - Haz clic derecho en el icono de la bandeja para cambiar de proveedor, probar velocidad, abrir la ventana, restaurar DNS automático o salir.
-- Al salir normalmente, sufrir un bloqueo, actualizar o desinstalar, se restaura el DNS original desde la copia guardada. Si el DNS del sistema sigue apuntando a `127.0.0.1` y las páginas no abren, ve a **Ajustes de DNS** y pulsa **Restaurar DNS automático** o **Volver a DHCP (automático)**.
+- Al salir normalmente, con la recuperación del vigilante tras un bloqueo o al actualizar, se restaura el DNS original desde la copia guardada. Si el DNS del sistema sigue apuntando a `127.0.0.1` y las páginas no abren, ve a **Ajustes de DNS** y pulsa **Restaurar DNS automático** o **Volver a DHCP (automático)**.
 
 ---
 
