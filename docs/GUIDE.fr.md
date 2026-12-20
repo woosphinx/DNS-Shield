@@ -251,7 +251,7 @@ Quand le routage intelligent fonctionne, inutile d’ouvrir cette page : la cart
 
 - Fermer la fenêtre la masque simplement dans la zone de notification ; la protection DNS continue.
 - Un clic droit sur l’icône de notification permet de changer de fournisseur, tester la vitesse, ouvrir la fenêtre, restaurer le DNS automatique ou quitter.
-- Quitter normalement, un plantage, une mise à jour ou une désinstallation restaurent le DNS d’origine à partir de l’instantané enregistré. Si le DNS système pointe encore vers `127.0.0.1` et que les pages ne s’ouvrent pas, ouvrez **Paramètres DNS** et cliquez sur **Rétablir le DNS automatique** ou **Revenir à DHCP (automatique)**.
+- Quitter normalement, la récupération par le chien de garde après un plantage ou une mise à jour restaure le DNS d’origine à partir de l’instantané enregistré. Si le DNS système pointe encore vers `127.0.0.1` et que les pages ne s’ouvrent pas, ouvrez **Paramètres DNS** et cliquez sur **Rétablir le DNS automatique** ou **Revenir à DHCP (automatique)**.
 
 ---
 
