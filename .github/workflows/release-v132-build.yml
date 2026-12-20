@@ -1,0 +1,41 @@
+name: release-v132-build
+on:
+  push:
+    paths:
+      - '.release/trigger-v132c.txt'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch VERSION constant
+        shell: pwsh
+        run: |
+          $f = 'src/main.rs'
+          $t = Get-Content $f -Raw
+          $n = $t.Replace('pub const VERSION: &str = "1.3.1";', 'pub const VERSION: &str = "1.3.2";')
+          [IO.File]::WriteAllText((Join-Path (Get-Location) $f), $n, (New-Object Text.UTF8Encoding($false)))
+          if ($n -notmatch 'pub const VERSION: &str = "1\.3\.2";') { throw 'version patch failed' }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Package and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'pkg'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item 'target/release/DNSShield.exe','target/release/WebView2Loader.dll','README.md','RELEASE_NOTES_v1.3.2.md' $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath 'DNSShield-v1.3.2-windows-x64.zip' -Force
+          git archive --format=zip -o dnsshield-source-v1.3.2.zip HEAD -- . ':(exclude).release' ':(exclude).github/workflows/release-v132.yml' ':(exclude).github/workflows/release-v132b.yml' ':(exclude).github/workflows/release-v132-build.yml'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/main.rs
+          git diff --cached --quiet || git commit -m 'fix: set VERSION constant to 1.3.2'
+          git push origin main
+          gh release edit v1.3.2 --title 'DNS Shield v1.3.2' --notes-file RELEASE_NOTES_v1.3.2.md
+          gh release upload v1.3.2 'DNSShield-v1.3.2-windows-x64.zip' 'target/release/DNSShield.exe' 'target/release/WebView2Loader.dll' 'dnsshield-source-v1.3.2.zip' --clobber
