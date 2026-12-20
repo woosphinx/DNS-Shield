@@ -251,7 +251,7 @@ While smart split is running, you do not need to enter this page every time: the
 
 - Clicking the window close button only hides the app to the tray; DNS protection keeps running.
 - Right-click the tray icon to switch DNS providers, run a speed test, open the window, restore automatic DNS, or quit.
-- Normal quit, crashes, upgrades, and uninstall all restore the original DNS from the saved snapshot. If system DNS still points to `127.0.0.1` and web pages will not open, go to **DNS Settings** and click **Restore automatic DNS** or **Reset to DHCP (automatic)**.
+- Normal quit, watchdog recovery after a crash, and upgrades restore the original DNS from the saved snapshot. If system DNS still points to `127.0.0.1` and web pages will not open, go to **DNS Settings** and click **Restore automatic DNS** or **Reset to DHCP (automatic)**.
 
 ---
 
