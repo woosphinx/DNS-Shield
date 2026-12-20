@@ -33,7 +33,7 @@ mod webrtc_guard;
 use core::Core;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.3.1";
+pub const VERSION: &str = "1.3.2";
 
 #[derive(Default)]
 struct Args {
