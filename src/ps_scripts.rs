@@ -293,6 +293,15 @@ try {
   }
   if ($fatal.Count -gt 0) { throw ('SET_DNS_FAILED: ' + ($fatal -join '; ')) }
   try { Clear-DnsClientCache -ErrorAction SilentlyContinue | Out-Null } catch { }
+  # 异常退出、看门狗还原或升级重启后，旧进程可能已按快照删掉多网卡防漏策略；
+  # 每次套用本地 DNS（包括启动后的自动恢复）都要重新写入 SMHNR，不能只依赖上一次“开启”时的结果。
+  try {
+    $smhnrKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient'
+    if (-not (Test-Path -Path $smhnrKey)) { New-Item -Path $smhnrKey -Force | Out-Null }
+    New-ItemProperty -Path $smhnrKey -Name 'DisableSmartNameResolution' -Value 1 -PropertyType DWord -Force | Out-Null
+  } catch {
+    $result.warnings += ("多网卡防漏设置没写进去：{0}" -f $_.Exception.Message)
+  }
   $result.ok = $true
 } catch {
   $result.error = [string]$_.Exception.Message
