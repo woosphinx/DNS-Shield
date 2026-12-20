@@ -696,7 +696,7 @@
     $('#sideStatus').innerHTML = '<div class="side-status-head"><span class="status-dot ' + dot + '"></span><span>' + esc(title) + '</span></div>' +
       '<div class="side-status-text">' + esc(text) + '</div>';
     const foot = document.querySelector('.side-foot');
-    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.0';
+    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.1';
     if (foot) {
       const u = S.update || {};
       const info = updateStatusInfo(u);
@@ -1682,7 +1682,7 @@
       [T('当前状态'), esc(stateText)],
       [T('数据目录'), '<span class="sys-value mono">' + esc(meta.data_dir || '—') + '</span>'],
       [T('日志文件'), '<span class="sys-value mono">' + esc(meta.log_file || T('没有记录')) + '</span>'],
-      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.0')],
+      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.1')],
       [T('自动更新'), updateGuideSummary(S.update || {})],
     ].map((row) => '<div class="sys-row"><span class="sys-label">' + row[0] + '</span><span class="sys-value">' + row[1] + '</span></div>').join('');
 
@@ -3421,3 +3421,4 @@
     window.setInterval(poll, 2600);
   });
 })();
+

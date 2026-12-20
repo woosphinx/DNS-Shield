@@ -76,6 +76,12 @@ Leak Check is split into **Local configuration** and **DNS egress**, each with f
 - Takes effect after restarting the browser; turning it off restores original browser policies and removes the firewall rules.
 - While enabled, direct browser UDP is restricted, so some web audio/video calls may be affected; turn the switch off to restore them.
 
+### Standalone background core; the window is only a front end
+
+- Local DNS forwarding, smart routing, proxy probing, and system DNS maintenance run in a standalone background core; closing the window or a UI crash does not stop DNS forwarding.
+- Reopening the app connects to the running background core automatically; only an explicit Quit lets the core clean up and restore system DNS.
+- After sleep / hibernation, network changes, or a failed listener, the core probes and rebuilds local DNS automatically; repeated failures trigger Fail-Safe automatic DNS so the adapter never stays stuck on `127.0.0.1`.
+
 ### Usability and automatic updates
 
 - Long-running actions (enable, disable, speed test, leak check, diagnostics, apply configuration) show a progress dialog with steps, animation, and elapsed time.
@@ -164,6 +170,15 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for project structure, CLI flags,
 ---
 
 ## Release notes
+
+### What changed in v1.3.1 since v1.3.0
+
+**Added and improved:**
+
+- **Standalone background core**: local DNS forwarding, smart routing, proxy probing, and system DNS maintenance now live in a separate background process, while the window is only a control front end; closing the window or a UI crash does not interrupt DNS forwarding, and reopening the app reconnects automatically.
+- **Sleep / hibernation self-healing**: the core probes the local DNS listener and rebuilds it automatically after sleep or hibernation or network changes; after 3 consecutive rebuild failures it applies Fail-Safe automatic DNS so the adapter is not left stuck on `127.0.0.1`.
+- **Clearer exit behavior**: closing the window only closes the UI; explicit Quit lets the background core clean up local forwarding and restore original DNS.
+- UI and docs kept in sync across all five languages.
 
 ### What changed in v1.3.0 since v1.2.0
 

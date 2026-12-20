@@ -1,10 +1,10 @@
-# DNS Shield v1.3.0 — Guide d’utilisation
+# DNS Shield v1.3.1 — Guide d’utilisation
 
 [简体中文](GUIDE.md) | [繁體中文（香港）](GUIDE.zh-TW.md) | [English](GUIDE.en.md) | **Français** | [Español](GUIDE.es.md)
 
 [Retour au README](../README.fr.md)
 
-Ce guide suit l’ordre d’utilisation de l’application. Chaque fonction indique où se trouve le contrôle, quoi cliquer, ce qui doit s’afficher et comment récupérer en cas de problème. Les captures proviennent de l’interface réelle v1.3.0 ; les noms de réseaux et les adresses IP ont été masqués.
+Ce guide suit l’ordre d’utilisation de l’application. Chaque fonction indique où se trouve le contrôle, quoi cliquer, ce qui doit s’afficher et comment récupérer en cas de problème. Les captures proviennent de l’interface réelle v1.3.1 ; les noms de réseaux et les adresses IP ont été masqués.
 
 ---
 
@@ -20,15 +20,17 @@ Ce guide suit l’ordre d’utilisation de l’application. Chaque fonction indi
 
 ### Étapes de lancement
 
-1. Téléchargez `DNSShield-v1.3.0-windows-x64.zip` depuis GitHub Releases et décompressez-le.
+1. Téléchargez `DNSShield-v1.3.1-windows-x64.zip` depuis GitHub Releases et décompressez-le.
 2. Vérifiez que `DNSShield.exe` et `WebView2Loader.dll` se trouvent dans le **même dossier** ; sans la DLL, l’application ne démarre pas.
 3. Faites un clic droit sur `DNSShield.exe` puis choisissez **Exécuter en tant qu’administrateur**.
-4. La fenêtre principale s’ouvre. Fermer la fenêtre n’arrête pas l’application : elle passe dans la zone de notification et continue de fonctionner.
+4. La fenêtre principale s’ouvre. Fermer la fenêtre ne ferme que l’interface ; le cœur d’arrière-plan continue la redirection DNS locale et la protection du DNS système.
 5. Pour le premier lancement, suivez les trois étapes ci-dessous.
 
 ![Vue d’ensemble de l’accueil](screenshots/01-home.png)
 
 > La barre latérale gauche contient **Accueil, Paramètres DNS, Test de vitesse, Test de fuites, Proxy et diagnostic, Guide d’utilisation**. En haut à droite : langue, réseau actuel, recherche de mises à jour, actualisation et **Test de vitesse**.
+
+> **Cœur d’arrière-plan et interface :** un cœur autonome gère la redirection DNS locale, le routage intelligent, la vérification du proxy et le DNS système. Fermer la fenêtre ou un plantage de l’interface n’arrête pas le DNS ; rouvrir l’application se reconnecte automatiquement. Seul Quitter dans le menu de la zone de notification ou l’interface arrête le cœur et restaure le DNS d’origine. Après une veille / hibernation, le cœur teste et reconstruit le DNS local ; après plusieurs échecs, le mode Fail-Safe restaure le DNS automatique pour éviter que la carte reste sur 127.0.0.1.
 
 ---
 

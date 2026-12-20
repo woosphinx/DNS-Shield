@@ -8,6 +8,7 @@ mod app;
 #[cfg(test)]
 mod automation_tests;
 mod autostart;
+mod client;
 mod core;
 mod diagnose;
 mod dns;
@@ -30,17 +31,16 @@ mod watchdog;
 mod webrtc_guard;
 
 use core::Core;
-use serde_json::json;
-use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.3.0";
+pub const VERSION: &str = "1.3.1";
 
 #[derive(Default)]
 struct Args {
     simulate: bool,
     no_elevate: bool,
     serve: bool,
+    daemon: bool,
     no_tray: bool,
     no_window: bool,
     autostart: bool,
@@ -65,6 +65,11 @@ fn parse_args() -> Args {
         match a {
             "--simulate" | "-s" => args.simulate = true,
             "--no-elevate" => args.no_elevate = true,
+            "--daemon" => {
+                args.daemon = true;
+                args.no_tray = true;
+                args.no_window = true;
+            }
             "--serve" => {
                 args.serve = true;
                 args.no_tray = true;
@@ -109,8 +114,13 @@ fn parse_args() -> Args {
                     "  --simulate      模拟演示模式（内存模拟系统 DNS，不修改任何真实系统设置）"
                 );
                 println!("  --no-elevate    不请求管理员权限（只读查看 / 演示）");
-                println!("  --no-tray       不创建系统托盘图标（关闭窗口即退出程序）");
+                println!(
+                    "  --no-tray       不创建系统托盘图标（关闭窗口只退出界面，后台核心继续运行）"
+                );
                 println!("  --no-window     启动后不自动打开控制台窗口");
+                println!(
+                    "  --daemon        仅启动后台核心（本地 DNS 转发与控制台），不创建窗口和托盘"
+                );
                 println!("  --autostart     开机自启时由计划任务调用：只在托盘后台启动，不弹窗口");
                 println!("  --serve         仅启动本地控制台服务，不打开窗口（自动化测试用，默认随机端口）");
                 println!("  --port N        指定本地控制台端口（配合 --serve 使用，缺省 8765–8785 自动选择）");
@@ -134,9 +144,15 @@ fn parse_args() -> Args {
     args
 }
 
-#[cfg(windows)]
-fn is_admin() -> bool {
-    system_backend::is_admin()
+pub(crate) fn is_admin() -> bool {
+    #[cfg(windows)]
+    {
+        system_backend::is_admin()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -264,6 +280,36 @@ fn attach_parent_console_if_needed() {
     }
 }
 
+#[cfg(windows)]
+fn show_existing_ui_window() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_SHOW,
+    };
+    let title: Vec<u16> = "DNS Shield"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let hwnd: HWND = match FindWindowW(PCWSTR::null(), PCWSTR(title.as_ptr())) {
+            Ok(h) => h,
+            Err(_) => return false,
+        };
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn show_existing_ui_window() -> bool {
+    false
+}
+
 fn main() {
     #[cfg(all(windows, not(debug_assertions)))]
     attach_parent_console_if_needed();
@@ -283,19 +329,31 @@ fn main() {
         return;
     }
 
-    // 请求管理员权限（以便修改系统 DNS 设置）
+    let daemon_role = args.daemon || args.serve;
+
+    // 请求管理员权限（以便修改系统 DNS 设置或启动需要管理员权限的后台核心）。
+    // UI 模式如果已有后台核心在运行，则普通权限即可打开界面。
     #[cfg(windows)]
     {
-        if !args.no_elevate && !args.simulate && !args.serve && !is_admin() {
-            if relaunch_elevated() {
-                std::process::exit(0);
+        if !args.no_elevate && !args.simulate && !is_admin() {
+            let need_elevate = if daemon_role {
+                true
             } else {
-                logging::log_line(
-                    &log_file,
-                    "WARN",
-                    "main",
-                    "用户取消了管理员权限请求，继续以普通权限启动（只读/演示）",
-                );
+                !client::read_runtime(&data_dir)
+                    .map(|info| client::is_alive(&info))
+                    .unwrap_or(false)
+            };
+            if need_elevate {
+                if relaunch_elevated() {
+                    std::process::exit(0);
+                } else {
+                    logging::log_line(
+                        &log_file,
+                        "WARN",
+                        "main",
+                        "用户取消了管理员权限请求，继续以普通权限启动（只读/演示）",
+                    );
+                }
             }
         }
     }
@@ -322,71 +380,117 @@ fn main() {
         }
     }
 
-    // 单实例：已有实例则唤起其主窗口
-    let instance_name = format!(
-        "Local\\DnsShield.SingleInstance.{}",
-        &util::sha1_hex(data_dir.to_string_lossy().to_lowercase().as_bytes())[..12]
-    );
+    let dir_hash =
+        util::sha1_hex(data_dir.to_string_lossy().to_lowercase().as_bytes())[..12].to_string();
+
+    // 后台核心进程：独立常驻，只负责本地 DNS 转发、系统 DNS 和本地控制台，不创建窗口。
+    if daemon_role {
+        let instance_name = format!("Local\\DnsShield.Daemon.{}", dir_hash);
+        #[cfg(windows)]
+        {
+            match acquire_single_instance(&instance_name) {
+                MutexState::Acquired(h) => {
+                    let _keep = h;
+                    run_daemon(data_dir, log_file, args);
+                }
+                MutexState::AlreadyRunning => {
+                    logging::log_line(
+                        &log_file,
+                        "INFO",
+                        "main",
+                        "后台核心已经在运行，本次启动直接退出",
+                    );
+                }
+                MutexState::Unknown => run_daemon(data_dir, log_file, args),
+            }
+        }
+        #[cfg(not(windows))]
+        run_daemon(data_dir, log_file, args);
+        return;
+    }
+
+    // UI 单实例：已有界面进程时，把它的窗口唤到前台后退出。
+    let ui_name = format!("Local\\DnsShield.Ui.{}", dir_hash);
     #[cfg(windows)]
     {
-        match acquire_single_instance(&instance_name) {
+        match acquire_single_instance(&ui_name) {
             MutexState::Acquired(h) => {
-                // 保持互斥量句柄存活直到进程结束
                 let _keep = h;
-                start_and_run(data_dir, log_file, args);
+                start_ui(data_dir, log_file, args);
             }
             MutexState::AlreadyRunning => {
-                if args.autostart {
-                    // 开机自启时程序已经在运行了（比如用户手动开过），不用再去唤起窗口。
+                if !args.autostart {
+                    let shown = show_existing_ui_window();
                     logging::log_line(
                         &log_file,
                         "INFO",
                         "main",
-                        "开机自启：已有实例在运行，本次静默退出",
+                        if shown {
+                            "已有 DNS Shield 界面在运行，已唤起它的窗口"
+                        } else {
+                            "已有 DNS Shield 界面在运行，本次启动退出"
+                        },
                     );
-                } else {
-                    logging::log_line(
-                        &log_file,
-                        "INFO",
-                        "main",
-                        "检测到已有 DNS Shield 实例，尝试唤起主窗口",
-                    );
-                    let mut ok = false;
-                    for _ in 0..10 {
-                        if wake_existing_instance(&data_dir) {
-                            ok = true;
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(250));
-                    }
-                    if !ok {
-                        logging::log_line(
-                            &log_file,
-                            "WARN",
-                            "main",
-                            "未能联系到已有实例（可能仍在启动）",
-                        );
-                    }
                 }
             }
-            MutexState::Unknown => {
-                start_and_run(data_dir, log_file, args);
-            }
+            MutexState::Unknown => start_ui(data_dir, log_file, args),
         }
     }
     #[cfg(not(windows))]
-    {
-        start_and_run(data_dir, log_file, args);
-    }
+    start_ui(data_dir, log_file, args);
 }
 
-fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
+fn start_ui(data_dir: std::path::PathBuf, log_file: String, args: Args) {
+    // 确保独立后台核心在运行：未运行则拉起，并等待它写出可用的 runtime.json。
+    let info = match client::ensure_daemon(&data_dir, args.simulate, args.port) {
+        Ok(info) => info,
+        Err(e) => {
+            logging::log_line(&log_file, "ERROR", "main", &e);
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    };
     logging::log_line(
         &log_file,
         "INFO",
         "main",
         &format!(
-            "DNS Shield {} 启动（simulate={}, serve={}）",
+            "DNS Shield {} UI 已连接后台核心 pid={} port={}",
+            VERSION, info.pid, info.port
+        ),
+    );
+    let res = app::run_desktop(
+        info,
+        data_dir,
+        log_file.clone(),
+        !args.no_tray,
+        args.autostart,
+        args.simulate,
+    );
+    if let Err(e) = res {
+        logging::log_line(
+            &log_file,
+            "ERROR",
+            "window",
+            &format!("桌面窗口启动失败：{}", e),
+        );
+        eprintln!(
+            "桌面窗口启动失败：{}\n后台核心仍在运行；请检查 WebView2 运行时是否已安装。",
+            e
+        );
+    }
+}
+
+fn run_daemon(data_dir: std::path::PathBuf, log_file: String, args: Args) {
+    // 让自更新重启时知道要恢复成后台核心，而不是拉起 UI。
+    std::env::set_var("DNSSHIELD_DAEMON_MODE", "1");
+    std::env::set_var("DNSSHIELD_DATA_DIR", data_dir.to_string_lossy().as_ref());
+    logging::log_line(
+        &log_file,
+        "INFO",
+        "main",
+        &format!(
+            "DNS Shield {} 后台核心启动（simulate={}, serve={}）",
             VERSION, args.simulate, args.serve
         ),
     );
@@ -399,7 +503,7 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(250));
             core.shutdown_cleanup();
-            let _ = std::fs::remove_file(paths::runtime_file(&dir));
+            client::remove_runtime(&dir);
             std::process::exit(0);
         });
     });
@@ -415,21 +519,25 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
     if args.serve {
         println!("DNS Shield {} 本地控制台已启动：{}", VERSION, handle.url);
     }
-    // 写运行时信息（供单实例唤起与外部脚本读取）
-    let rt = json!({
-        "pid": std::process::id(),
-        "port": handle.port,
-        "token": handle.token,
-        "url": handle.url,
-        "started_at": util::now_iso(),
-        "simulated": core.simulated,
-    });
-    let _ = std::fs::write(paths::runtime_file(&data_dir), rt.to_string());
+    let info = client::DaemonInfo {
+        pid: std::process::id(),
+        port: handle.port,
+        token: handle.token.clone(),
+        url: handle.url.clone(),
+    };
+    if let Err(e) = client::write_runtime(&data_dir, &info, core.simulated) {
+        logging::log_line(&log_file, "ERROR", "main", &e);
+        eprintln!("{}", e);
+        std::process::exit(1);
+    }
     logging::log_line(
         &log_file,
         "INFO",
         "server",
-        &format!("本地控制台已启动：http://127.0.0.1:{}/", handle.port),
+        &format!(
+            "后台核心本地控制台已启动：http://127.0.0.1:{}/",
+            handle.port
+        ),
     );
 
     // 启动后后台检查 GitHub 最新版本；有新版本时前端会提示更新。
@@ -438,27 +546,6 @@ fn start_and_run(data_dir: std::path::PathBuf, log_file: String, args: Args) {
     let core_rules = core.clone();
     rules::start_auto_update(move || core_rules.rules_proxy_endpoint());
 
-    let window_enabled = !args.no_window && !args.serve;
-    if window_enabled {
-        let core_desktop = core.clone();
-        let url = handle.url.clone();
-        let tray_enabled = !args.no_tray;
-        let res = app::run_desktop(core_desktop, url, tray_enabled, args.autostart);
-        if let Err(e) = res {
-            logging::log_line(
-                &log_file,
-                "ERROR",
-                "window",
-                &format!("桌面窗口启动失败：{}", e),
-            );
-            eprintln!(
-                "桌面窗口启动失败：{}\n本地控制台仍在运行：请检查 WebView2 运行时是否已安装。",
-                e
-            );
-        }
-    }
-
-    // 无窗口模式（--serve 或窗口启动失败）：保持进程存活，等待退出请求
     loop {
         std::thread::sleep(Duration::from_secs(3600));
     }

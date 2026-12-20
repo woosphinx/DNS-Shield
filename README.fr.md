@@ -76,6 +76,12 @@ Le test est divisé en **Configuration locale** et **Sortie DNS**, chacune avec 
 - Prend effet après redémarrage du navigateur ; la désactivation restaure les stratégies d'origine et supprime les règles de pare-feu.
 - Tant qu'elle est active, l'UDP direct du navigateur est limité : certains appels audio/vidéo web peuvent être affectés ; désactivez l'interrupteur pour les rétablir.
 
+### Cœur d'arrière-plan autonome, la fenêtre n'est qu'une interface
+
+- La redirection DNS locale, le routage intelligent, la vérification du proxy et la maintenance du DNS système sont assurés par un processus central d'arrière-plan autonome ; fermer la fenêtre ou un plantage de l'interface n'arrête pas la redirection.
+- Rouvrir l'interface se reconnecte automatiquement au cœur actif ; seul un Quitter explicite demande au cœur de nettoyer et de restaurer le DNS système.
+- Après une veille / hibernation, un changement réseau ou une écoute en échec, le cœur teste et reconstruit le DNS local automatiquement ; après 3 échecs consécutifs, le mode Fail-Safe restaure le DNS automatique pour éviter que la carte reste bloquée sur `127.0.0.1`.
+
 ### Expérience utilisateur et mises à jour automatiques
 
 - Les actions longues (activation, désactivation, test de débit, test de fuite, diagnostic, application de configuration) affichent une fenêtre de progression avec étapes, animation et temps écoulé.
@@ -164,6 +170,15 @@ Voir [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) pour la structure du projet, les
 ---
 
 ## Historique des versions
+
+### Ce qui change dans la v1.3.1 par rapport à la v1.3.0
+
+**Ajouté et amélioré :**
+
+- **Cœur d'arrière-plan autonome** : la redirection DNS locale, le routage intelligent, la vérification du proxy et la maintenance du DNS système passent dans un processus d'arrière-plan séparé ; la fenêtre n'est qu'une interface de contrôle. Fermer la fenêtre ou un plantage de l'interface n'interrompt pas la redirection DNS, et rouvrir l'application se reconnecte automatiquement.
+- **Auto-réparation après veille / hibernation** : le cœur teste l'écoute DNS locale et la reconstruit automatiquement après une veille, une hibernation ou un changement réseau ; après 3 échecs consécutifs, il applique le DNS automatique Fail-Safe pour que la carte ne reste pas bloquée sur `127.0.0.1`.
+- **Sortie plus claire** : fermer la fenêtre ne ferme que l'interface ; Quitter explicitement permet au cœur de nettoyer la redirection locale et de restaurer le DNS d'origine.
+- Interface et documentation synchronisées dans les cinq langues.
 
 ### Ce qui change dans la v1.3.0 par rapport à la v1.2.0
 

@@ -670,6 +670,24 @@ impl LocalDnsService {
         let expected = self.shared.expected_threads.load(Ordering::Acquire);
         expected > 0 && self.shared.alive_threads.load(Ordering::Acquire) == expected
     }
+
+    /// 本机 127.0.0.1 DNS TCP 监听是否仍能接受连接。
+    /// 用于系统休眠/睡眠恢复后的主动探活：线程还活着不代表套接字一定可用。
+    pub fn probe_ipv4_tcp(&self) -> bool {
+        if !self.is_running() {
+            return false;
+        }
+        let addr = self
+            .shared
+            .listens
+            .lock()
+            .first()
+            .and_then(|s| s.parse::<SocketAddr>().ok());
+        let Some(addr) = addr else {
+            return false;
+        };
+        TcpStream::connect_timeout(&addr, Duration::from_millis(450)).is_ok()
+    }
 }
 
 impl Drop for LocalDnsService {
@@ -1519,5 +1537,23 @@ mod tests {
             "停止监听不应等待卡住的工作线程"
         );
         assert!(!service.is_running());
+    }
+
+    #[test]
+    fn tcp_probe_verifies_local_listener_and_detects_stop() {
+        let provider = get_provider("alidns").unwrap();
+        let (service, _port) = LocalDnsService::start_for_test(provider, ProxyRoute::Direct)
+            .expect("临时端口启动本地监听");
+        assert!(service.is_running());
+        assert!(
+            service.probe_ipv4_tcp(),
+            "本地 DNS 正常监听时 TCP 探活应通过"
+        );
+        service.stop();
+        assert!(!service.is_running());
+        assert!(
+            !service.probe_ipv4_tcp(),
+            "监听停止后 TCP 探活必须失败，供健康检查触发自动重建"
+        );
     }
 }

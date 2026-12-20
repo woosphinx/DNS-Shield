@@ -1,8 +1,10 @@
 //! 桌面层：原生 WebView2 窗口 + 系统托盘 + 事件循环。
 
-use crate::core::Core;
+use crate::client::{self, DaemonInfo};
 use crate::providers::{all_providers, get_provider};
 use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -17,7 +19,9 @@ const ICON_RGBA_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/icon_32.rg
 
 pub enum UserEvent {
     ShowWindow,
-    RefreshTray,
+    Reload(String),
+    TrayState(Value),
+    DaemonUnavailable,
     Menu(String),
 }
 
@@ -354,11 +358,29 @@ fn apply_result_notice(res: &Value, provider_name: &str) -> (String, String, Not
     }
 }
 
+fn bring_to_front(window: &tao::window::Window) {
+    window.set_visible(true);
+    window.set_minimized(false);
+    #[cfg(windows)]
+    unsafe {
+        use tao::platform::windows::WindowExtWindows;
+        use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_SHOW};
+        let hwnd = windows::Win32::Foundation::HWND(window.hwnd() as *mut core::ffi::c_void);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+    window.set_focus();
+}
+
+/// 桌面端现在只是 UI：所有状态和操作都通过本地 HTTP 接口交给独立的后台核心。
+/// 关闭窗口或 UI 崩溃不会停止后台核心，本地 DNS 转发会继续运行。
 pub fn run_desktop(
-    core: Arc<Core>,
-    url: String,
+    initial_info: DaemonInfo,
+    data_dir: PathBuf,
+    log_file: String,
     tray_enabled: bool,
     start_hidden: bool,
+    simulate: bool,
 ) -> Result<(), String> {
     // 任务栏图标分组使用应用自定义 AppUserModelID
     #[cfg(windows)]
@@ -371,6 +393,9 @@ pub fn run_desktop(
     let mut builder = EventLoopBuilder::<UserEvent>::with_user_event();
     let event_loop = builder.build();
     let proxy = event_loop.create_proxy();
+    let info_shared = Arc::new(parking_lot::Mutex::new(initial_info.clone()));
+    let quitting = Arc::new(AtomicBool::new(false));
+    let initial_url = initial_info.url.clone();
 
     // 托盘与菜单事件转发到事件循环
     {
@@ -392,19 +417,58 @@ pub fn run_desktop(
             }
         }));
     }
-    // 核心状态变化时刷新托盘菜单
+
+    // UI 监督线程：轮询后台核心状态；核心重启或端口/令牌变化时重新加载页面。
+    // 如果后台核心意外消失，UI 会尝试重新拉起它；UI 自己被关闭时后台核心不受影响。
     {
         let proxy = proxy.clone();
-        core.add_listener(Box::new(move || {
-            let _ = proxy.send_event(UserEvent::RefreshTray);
-        }));
-    }
-    // HTTP 接口触发的显示窗口
-    {
-        let proxy = proxy.clone();
-        core.set_show_window_handler(Box::new(move || {
-            let _ = proxy.send_event(UserEvent::ShowWindow);
-        }));
+        let data_dir = data_dir.clone();
+        let info_shared = info_shared.clone();
+        let quitting = quitting.clone();
+        std::thread::spawn(move || {
+            let mut last_url = initial_url.clone();
+            let mut failures = 0u32;
+            let mut last_spawn: Option<std::time::Instant> = None;
+            loop {
+                if quitting.load(Ordering::Acquire) {
+                    break;
+                }
+                let mut state_ok = false;
+                if let Some(cand) = client::read_runtime(&data_dir) {
+                    if let Ok(st) = client::state(&cand) {
+                        *info_shared.lock() = cand.clone();
+                        if cand.url != last_url {
+                            last_url = cand.url.clone();
+                            let _ = proxy.send_event(UserEvent::Reload(cand.url));
+                        }
+                        let _ = proxy.send_event(UserEvent::TrayState(st));
+                        state_ok = true;
+                    }
+                }
+                if state_ok {
+                    failures = 0;
+                } else {
+                    failures += 1;
+                    let _ = proxy.send_event(UserEvent::DaemonUnavailable);
+                    if !quitting.load(Ordering::Acquire)
+                        && failures >= 2
+                        && (simulate || crate::is_admin())
+                        && last_spawn
+                            .map(|t| t.elapsed() >= std::time::Duration::from_secs(8))
+                            .unwrap_or(true)
+                    {
+                        last_spawn = Some(std::time::Instant::now());
+                        let _ = client::spawn_daemon(&data_dir, simulate, None);
+                    }
+                }
+                for _ in 0..20 {
+                    if quitting.load(Ordering::Acquire) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        });
     }
 
     let window_icon = Icon::from_rgba(ICON_RGBA_256.to_vec(), 256, 256).ok();
@@ -417,28 +481,25 @@ pub fn run_desktop(
         .build(&event_loop)
         .map_err(|e| format!("创建窗口失败：{}", e))?;
 
-    // WebView2 的运行时缓存（约 30MB）默认会建在 exe 旁边，每个版本的目录各存一份。
-    // 统一放到数据目录下的 webview2 里，多个版本共用一份，exe 所在目录也保持干净。
-    let mut web_context = WebContext::new(Some(core.data_dir.join("webview2")));
+    // WebView2 的运行时缓存统一放到数据目录下的 webview2 里，多个版本共用一份。
+    let mut web_context = WebContext::new(Some(data_dir.join("webview2")));
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
-        .with_url(&url)
+        .with_url(&initial_info.url)
         .with_visible(true)
         .with_incognito(true)
         .with_devtools(false)
         .with_background_color((244, 247, 251, 255))
         .build(&window)
         .map_err(|e| format!("初始化 WebView2 失败：{}", e))?;
-    let _ = &webview;
 
     // 托盘图标
-    let state = core.get_public_state();
+    let initial_state = client::state(&initial_info).unwrap_or(Value::Null);
     let mut tray: Option<TrayIcon> = None;
     if tray_enabled {
-        let menu = build_menu(&state);
-        let tooltip = format!("DNS Shield · {}", status_summary(&state));
+        let menu = build_menu(&initial_state);
+        let tooltip = format!("DNS Shield · {}", status_summary(&initial_state));
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            // 左键单击只负责唤起主窗口，不再弹菜单；右键才是菜单
             .with_menu_on_left_click(false)
             .with_tooltip(tooltip);
         if let Some(icon) = tray_icon_32() {
@@ -448,7 +509,7 @@ pub fn run_desktop(
             Ok(t) => tray = Some(t),
             Err(e) => {
                 crate::logging::log_line(
-                    &core.log_file,
+                    &log_file,
                     "WARN",
                     "tray",
                     &format!("创建托盘图标失败：{}", e),
@@ -459,11 +520,10 @@ pub fn run_desktop(
 
     // 正常启动显示窗口；开机自启时只留在托盘，用户再次打开程序或点托盘图标时再显示
     if !start_hidden {
-        window.set_visible(true);
-        window.set_focus();
+        bring_to_front(&window);
     }
 
-    let core_for_loop = core.clone();
+    let log_file_for_loop = log_file.clone();
     event_loop.run(move |event, _target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -472,279 +532,299 @@ pub fn run_desktop(
                 ..
             } => {
                 if tray_enabled {
-                    // 点叉只隐藏到托盘，不销毁窗口，之后从托盘还能正常唤起
+                    // 点叉只隐藏 UI 到托盘；后台核心和本地 DNS 转发继续运行
                     window.set_visible(false);
                 } else {
+                    // 无托盘模式：只退出 UI，后台核心仍然常驻
                     *control_flow = ControlFlow::Exit;
-                    let core = core_for_loop.clone();
-                    std::thread::spawn(move || {
-                        core.shutdown_cleanup();
-                        std::process::exit(0);
-                    });
                 }
             }
             Event::UserEvent(ue) => match ue {
                 UserEvent::ShowWindow => {
-                    window.set_visible(true);
-                    window.set_minimized(false);
-                    #[cfg(windows)]
-                    unsafe {
-                        use tao::platform::windows::WindowExtWindows;
-                        use windows::Win32::UI::WindowsAndMessaging::{
-                            SetForegroundWindow, ShowWindow, SW_SHOW,
-                        };
-                        let hwnd = windows::Win32::Foundation::HWND(
-                            window.hwnd() as *mut core::ffi::c_void
-                        );
-                        let _ = ShowWindow(hwnd, SW_SHOW);
-                        let _ = SetForegroundWindow(hwnd);
-                    }
-                    window.set_focus();
+                    bring_to_front(&window);
                 }
-                UserEvent::RefreshTray => {
+                UserEvent::Reload(url) => {
+                    let _ = webview.load_url(&url);
+                }
+                UserEvent::TrayState(st) => {
                     if let Some(t) = tray.as_ref() {
-                        let st = core_for_loop.get_public_state();
                         t.set_menu(Some(Box::new(build_menu(&st))));
                         let _ =
                             t.set_tooltip(Some(format!("DNS Shield · {}", status_summary(&st))));
                     }
                 }
-                UserEvent::Menu(id) => {
-                    let core = core_for_loop.clone();
-                    match id.as_str() {
-                        "open" => {
-                            window.set_visible(true);
-                            window.set_minimized(false);
-                            #[cfg(windows)]
-                            unsafe {
-                                use tao::platform::windows::WindowExtWindows;
-                                use windows::Win32::UI::WindowsAndMessaging::{
-                                    SetForegroundWindow, ShowWindow, SW_SHOW,
-                                };
-                                let hwnd = windows::Win32::Foundation::HWND(
-                                    window.hwnd() as *mut core::ffi::c_void
+                UserEvent::DaemonUnavailable => {
+                    if let Some(t) = tray.as_ref() {
+                        let _ = t.set_tooltip(Some("DNS Shield · 后台核心重连中…"));
+                    }
+                }
+                UserEvent::Menu(id) => match id.as_str() {
+                    "open" => {
+                        bring_to_front(&window);
+                    }
+                    "quit" => {
+                        // 主动退出：请求后台核心清理并恢复系统 DNS，然后 UI 退出
+                        quitting.store(true, Ordering::Release);
+                        let info = info_shared.lock().clone();
+                        let log_file = log_file_for_loop.clone();
+                        std::thread::spawn(move || {
+                            let res = client::request(
+                                &info,
+                                "POST",
+                                "/api/quit",
+                                Some(&serde_json::json!({})),
+                            );
+                            crate::logging::log_line(
+                                &log_file,
+                                "INFO",
+                                "ui",
+                                &format!("退出请求：{:?}", res),
+                            );
+                            std::thread::sleep(std::time::Duration::from_millis(1800));
+                            std::process::exit(0);
+                        });
+                    }
+                    "auto_best" => {
+                        let _ = tray_op_start(
+                            "正在测速",
+                            "正在测各个 DNS 的延迟，顺便挑出最快的那个…",
+                            Some((
+                                "正在验证",
+                                "正在切换到最快的 DNS，并确认加密查询能用…".to_string(),
+                                1500,
+                            )),
+                        );
+                        let info = info_shared.lock().clone();
+                        let log_file = log_file_for_loop.clone();
+                        std::thread::spawn(move || {
+                            let res = client::request(
+                                &info,
+                                "POST",
+                                "/api/auto",
+                                Some(&serde_json::json!({})),
+                            )
+                            .unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+                            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if ok {
+                                let msg = res
+                                    .get("message")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("已经切到最快的了");
+                                let (encrypted, leak) = json_status_flags(res.get("state"));
+                                if encrypted || leak {
+                                    tray_op_finish("已连通", msg, NotifyLevel::Success);
+                                } else {
+                                    tray_op_finish(
+                                        "切好了，但还没确认加密生效",
+                                        &format!("{}；请打开主界面看看加密 DNS 的状态。", msg),
+                                        NotifyLevel::Warn,
+                                    );
+                                }
+                            } else {
+                                let err = res
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("测速或切换没成功");
+                                tray_op_finish(
+                                    "测速或切换没成功",
+                                    &trim_msg(err, 160),
+                                    NotifyLevel::Error,
                                 );
-                                let _ = ShowWindow(hwnd, SW_SHOW);
-                                let _ = SetForegroundWindow(hwnd);
                             }
-                            window.set_focus();
-                        }
-                        "quit" => {
-                            // 先释放托盘再退出
-                            let core = core.clone();
-                            std::thread::spawn(move || {
-                                std::thread::sleep(std::time::Duration::from_millis(250));
-                                core.shutdown_cleanup();
-                                std::process::exit(0);
-                            });
-                        }
-                        "auto_best" => {
+                            crate::logging::log_line(
+                                &log_file,
+                                "INFO",
+                                "tray",
+                                &format!(
+                                    "测速并启用最快节点：{}",
+                                    res.get("message")
+                                        .or(res.get("error"))
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("")
+                                ),
+                            );
+                        });
+                    }
+                    "leakcheck" => {
+                        let _ = tray_op_start(
+                            "正在检测",
+                            "正在检查 DNS 有没有泄露…",
+                            Some((
+                                "正在验证",
+                                "正在核对 DNS 出口、实际连接和系统设置…".to_string(),
+                                1500,
+                            )),
+                        );
+                        let info = info_shared.lock().clone();
+                        std::thread::spawn(move || {
+                            let res = client::request(
+                                &info,
+                                "POST",
+                                "/api/leakcheck",
+                                Some(&serde_json::json!({"online": true})),
+                            )
+                            .unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+                            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if ok {
+                                let report = res.get("report");
+                                let verdict = report
+                                    .and_then(|r| r.get("verdict"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("protected");
+                                let title = report
+                                    .and_then(|r| r.get("title"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("检测完成");
+                                let summary = report
+                                    .and_then(|r| r.get("summary"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                let (n_title, level) = match verdict {
+                                    "protected" => ("没发现 DNS 泄露", NotifyLevel::Success),
+                                    "leaking" => ("发现 DNS 可能泄露", NotifyLevel::Error),
+                                    _ => ("发现几项设置需要注意", NotifyLevel::Warn),
+                                };
+                                let body = if summary.trim().is_empty() {
+                                    format!("{}；详情请打开主界面查看。", title)
+                                } else {
+                                    trim_msg(&format!("{}：{}", title, summary), 170)
+                                };
+                                tray_op_finish(n_title, &body, level);
+                            } else {
+                                let err = res
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("检测没跑完");
+                                tray_op_finish(
+                                    "检测没跑完",
+                                    &trim_msg(err, 160),
+                                    NotifyLevel::Error,
+                                );
+                            }
+                        });
+                    }
+                    "restore" => {
+                        let _ = tray_op_start(
+                            "正在恢复",
+                            "正在把 DNS 改回原来的样子…",
+                            Some((
+                                "正在验证",
+                                "正在确认系统 DNS 是不是真的恢复好了…".to_string(),
+                                1200,
+                            )),
+                        );
+                        let info = info_shared.lock().clone();
+                        std::thread::spawn(move || {
+                            let res = client::request(
+                                &info,
+                                "POST",
+                                "/api/restore",
+                                Some(&serde_json::json!({})),
+                            )
+                            .unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+                            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if ok {
+                                tray_op_finish(
+                                    "已恢复",
+                                    "系统 DNS 已经改回原来的设置了。",
+                                    NotifyLevel::Success,
+                                );
+                            } else {
+                                let err = res
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("恢复没成功");
+                                tray_op_finish(
+                                    "恢复没成功",
+                                    &trim_msg(err, 160),
+                                    NotifyLevel::Error,
+                                );
+                            }
+                        });
+                    }
+                    "reset" => {
+                        let _ = tray_op_start(
+                            "正在修改",
+                            "正在把 DNS 改成自动获取…",
+                            Some((
+                                "正在验证",
+                                "正在确认是不是已经改成自动获取了…".to_string(),
+                                1200,
+                            )),
+                        );
+                        let info = info_shared.lock().clone();
+                        std::thread::spawn(move || {
+                            let res = client::request(
+                                &info,
+                                "POST",
+                                "/api/reset",
+                                Some(&serde_json::json!({})),
+                            )
+                            .unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+                            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if ok {
+                                tray_op_finish(
+                                    "已改好",
+                                    "系统 DNS 已经改成自动获取 (DHCP) 了。",
+                                    NotifyLevel::Success,
+                                );
+                            } else {
+                                let err = res
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("没有改成自动获取");
+                                tray_op_finish(
+                                    "没有改成自动获取",
+                                    &trim_msg(err, 160),
+                                    NotifyLevel::Error,
+                                );
+                            }
+                        });
+                    }
+                    other => {
+                        if let Some(pid) = other.strip_prefix("apply:") {
+                            let pid = pid.to_string();
+                            let provider_name = get_provider(&pid)
+                                .map(|p| p.name.to_string())
+                                .unwrap_or_else(|| pid.clone());
                             let _ = tray_op_start(
-                                "正在测速",
-                                "正在测各个 DNS 的延迟，顺便挑出最快的那个…",
+                                "正在切换",
+                                &format!("正在切换到 {}，稍等一下…", provider_name),
                                 Some((
                                     "正在验证",
-                                    "正在切换到最快的 DNS，并确认加密查询能用…".to_string(),
+                                    format!("正在检查 {} 有没有生效…", provider_name),
                                     1500,
                                 )),
                             );
+                            let name_for_thread = provider_name.clone();
+                            let info = info_shared.lock().clone();
+                            let log_file = log_file_for_loop.clone();
                             std::thread::spawn(move || {
-                                let res = core.auto_best();
-                                let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                                if ok {
-                                    let msg = res
-                                        .get("message")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("已经切到最快的了");
-                                    let (encrypted, leak) = json_status_flags(res.get("state"));
-                                    if encrypted || leak {
-                                        tray_op_finish("已连通", msg, NotifyLevel::Success);
-                                    } else {
-                                        tray_op_finish(
-                                            "切好了，但还没确认加密生效",
-                                            &format!("{}；请打开主界面看看加密 DNS 的状态。", msg),
-                                            NotifyLevel::Warn,
-                                        );
-                                    }
-                                } else {
-                                    let err = res
-                                        .get("error")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("测速或切换没成功");
-                                    tray_op_finish(
-                                        "测速或切换没成功",
-                                        &trim_msg(err, 160),
-                                        NotifyLevel::Error,
-                                    );
-                                }
+                                let res = client::request(
+                                    &info,
+                                    "POST",
+                                    "/api/apply",
+                                    Some(&serde_json::json!({"provider_id": pid})),
+                                )
+                                .unwrap_or_else(|e| serde_json::json!({"ok": false, "error": e}));
+                                let (title, body, level) =
+                                    apply_result_notice(&res, &name_for_thread);
+                                tray_op_finish(&title, &body, level);
                                 crate::logging::log_line(
-                                    &core.log_file,
+                                    &log_file,
                                     "INFO",
                                     "tray",
                                     &format!(
-                                        "测速并启用最快节点：{}",
-                                        res.get("message")
-                                            .or(res.get("error"))
-                                            .and_then(|v| v.as_str())
-                                            .unwrap_or("")
+                                        "托盘切换 {}：{} - {}",
+                                        pid,
+                                        title,
+                                        res.get("error").and_then(|v| v.as_str()).unwrap_or(&body)
                                     ),
                                 );
                             });
                         }
-                        "leakcheck" => {
-                            let _ = tray_op_start(
-                                "正在检测",
-                                "正在检查 DNS 有没有泄露…",
-                                Some((
-                                    "正在验证",
-                                    "正在核对 DNS 出口、实际连接和系统设置…".to_string(),
-                                    1500,
-                                )),
-                            );
-                            std::thread::spawn(move || {
-                                let res = core.run_leak_check(true);
-                                let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                                if ok {
-                                    let report = res.get("report");
-                                    let verdict = report
-                                        .and_then(|r| r.get("verdict"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("protected");
-                                    let title = report
-                                        .and_then(|r| r.get("title"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("检测完成");
-                                    let summary = report
-                                        .and_then(|r| r.get("summary"))
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("");
-                                    let (n_title, level) = match verdict {
-                                        "protected" => ("没发现 DNS 泄露", NotifyLevel::Success),
-                                        "leaking" => ("发现 DNS 可能泄露", NotifyLevel::Error),
-                                        _ => ("发现几项设置需要注意", NotifyLevel::Warn),
-                                    };
-                                    let body = if summary.trim().is_empty() {
-                                        format!("{}；详情请打开主界面查看。", title)
-                                    } else {
-                                        trim_msg(&format!("{}：{}", title, summary), 170)
-                                    };
-                                    tray_op_finish(n_title, &body, level);
-                                } else {
-                                    let err = res
-                                        .get("error")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("检测没跑完");
-                                    tray_op_finish(
-                                        "检测没跑完",
-                                        &trim_msg(err, 160),
-                                        NotifyLevel::Error,
-                                    );
-                                }
-                            });
-                        }
-                        "restore" => {
-                            let _ = tray_op_start(
-                                "正在恢复",
-                                "正在把 DNS 改回原来的样子…",
-                                Some((
-                                    "正在验证",
-                                    "正在确认系统 DNS 是不是真的恢复好了…".to_string(),
-                                    1200,
-                                )),
-                            );
-                            std::thread::spawn(move || {
-                                let res = core.restore();
-                                let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                                if ok {
-                                    tray_op_finish(
-                                        "已恢复",
-                                        "系统 DNS 已经改回原来的设置了。",
-                                        NotifyLevel::Success,
-                                    );
-                                } else {
-                                    let err = res
-                                        .get("error")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("恢复没成功");
-                                    tray_op_finish(
-                                        "恢复没成功",
-                                        &trim_msg(err, 160),
-                                        NotifyLevel::Error,
-                                    );
-                                }
-                            });
-                        }
-                        "reset" => {
-                            let _ = tray_op_start(
-                                "正在修改",
-                                "正在把 DNS 改成自动获取…",
-                                Some((
-                                    "正在验证",
-                                    "正在确认是不是已经改成自动获取了…".to_string(),
-                                    1200,
-                                )),
-                            );
-                            std::thread::spawn(move || {
-                                let res = core.reset_auto();
-                                let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
-                                if ok {
-                                    tray_op_finish(
-                                        "已改好",
-                                        "系统 DNS 已经改成自动获取 (DHCP) 了。",
-                                        NotifyLevel::Success,
-                                    );
-                                } else {
-                                    let err = res
-                                        .get("error")
-                                        .and_then(|v| v.as_str())
-                                        .unwrap_or("没有改成自动获取");
-                                    tray_op_finish(
-                                        "没有改成自动获取",
-                                        &trim_msg(err, 160),
-                                        NotifyLevel::Error,
-                                    );
-                                }
-                            });
-                        }
-                        other => {
-                            if let Some(pid) = other.strip_prefix("apply:") {
-                                let pid = pid.to_string();
-                                let provider_name = get_provider(&pid)
-                                    .map(|p| p.name.to_string())
-                                    .unwrap_or_else(|| pid.clone());
-                                let _ = tray_op_start(
-                                    "正在切换",
-                                    &format!("正在切换到 {}，稍等一下…", provider_name),
-                                    Some((
-                                        "正在验证",
-                                        format!("正在检查 {} 有没有生效…", provider_name),
-                                        1500,
-                                    )),
-                                );
-                                let name_for_thread = provider_name.clone();
-                                std::thread::spawn(move || {
-                                    let res = core.apply_provider(&pid);
-                                    let (title, body, level) =
-                                        apply_result_notice(&res, &name_for_thread);
-                                    tray_op_finish(&title, &body, level);
-                                    crate::logging::log_line(
-                                        &core.log_file,
-                                        "INFO",
-                                        "tray",
-                                        &format!(
-                                            "托盘切换 {}：{} - {}",
-                                            pid,
-                                            title,
-                                            res.get("error")
-                                                .and_then(|v| v.as_str())
-                                                .unwrap_or(&body)
-                                        ),
-                                    );
-                                });
-                            }
-                        }
                     }
-                }
+                },
             },
             _ => {}
         }

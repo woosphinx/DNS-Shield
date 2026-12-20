@@ -369,13 +369,27 @@ pub fn cleanup_old() {
 /// 退出当前进程后由新程序接手（延迟 1 秒启动，避开单实例互斥量）。
 pub fn restart_and_exit() -> ! {
     let exe = std::env::current_exe().ok();
+    let daemon_mode = std::env::var("DNSSHIELD_DAEMON_MODE")
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    let data_dir = std::env::var("DNSSHIELD_DATA_DIR").unwrap_or_default();
     #[cfg(windows)]
     if let Some(exe) = exe {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let extra = if daemon_mode {
+            let mut s = String::from(" --daemon --no-elevate");
+            if !data_dir.trim().is_empty() {
+                s.push_str(&format!(" --data-dir \"{}\"", data_dir.trim()));
+            }
+            s
+        } else {
+            String::new()
+        };
         let cmd = format!(
-            "ping -n 2 127.0.0.1 >nul & start \"\" \"{}\"",
-            exe.display()
+            "ping -n 2 127.0.0.1 >nul & start \"\" \"{}\"{}",
+            exe.display(),
+            extra
         );
         let _ = std::process::Command::new("cmd")
             .raw_arg(format!("/C {}", cmd))

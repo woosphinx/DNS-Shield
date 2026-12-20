@@ -1,10 +1,10 @@
-# DNS Shield v1.3.0 — Guía de uso
+# DNS Shield v1.3.1 — Guía de uso
 
 [简体中文](GUIDE.md) | [繁體中文（香港）](GUIDE.zh-TW.md) | [English](GUIDE.en.md) | [Français](GUIDE.fr.md) | **Español**
 
 [Volver al README](../README.es.md)
 
-Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde está el control, qué pulsar, qué debe verse y cómo recuperarse si algo falla. Las capturas proceden de la interfaz real de v1.3.0; los nombres de red y las direcciones IP están ocultos.
+Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde está el control, qué pulsar, qué debe verse y cómo recuperarse si algo falla. Las capturas proceden de la interfaz real de v1.3.1; los nombres de red y las direcciones IP están ocultos.
 
 ---
 
@@ -20,15 +20,17 @@ Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde
 
 ### Pasos de inicio
 
-1. Descarga `DNSShield-v1.3.0-windows-x64.zip` desde GitHub Releases y descomprímelo.
+1. Descarga `DNSShield-v1.3.1-windows-x64.zip` desde GitHub Releases y descomprímelo.
 2. Comprueba que `DNSShield.exe` y `WebView2Loader.dll` estén en la **misma carpeta**; sin la DLL la aplicación no se abre.
 3. Haz clic derecho en `DNSShield.exe` y elige **Ejecutar como administrador**.
-4. Se abre la ventana principal. Cerrar la ventana no cierra la aplicación: se oculta en la bandeja del sistema y sigue funcionando.
+4. Se abre la ventana principal. Cerrar la ventana solo cierra la interfaz; el núcleo en segundo plano sigue con el reenvío DNS local y la protección del DNS del sistema.
 5. En el primer uso, sigue los tres pasos de inicio rápido.
 
 ![Vista general de Inicio](screenshots/01-home.png)
 
 > La barra lateral izquierda contiene **Inicio, Ajustes de DNS, Prueba de velocidad, Prueba de fugas, Proxy y diagnóstico y Guía de uso**. Arriba a la derecha están el idioma, la red actual, la búsqueda de actualizaciones, actualizar estado y **Prueba de velocidad**.
+
+> **Núcleo en segundo plano e interfaz:** un núcleo independiente gestiona el reenvío DNS local, el enrutamiento inteligente, la comprobación del proxy y el DNS del sistema. Cerrar la ventana o un fallo de la interfaz no detiene el DNS; al reabrir la aplicación se reconecta automáticamente. Solo Salir en la bandeja o en la interfaz detiene el núcleo y restaura el DNS original. Tras suspensión / hibernación, el núcleo comprueba y reconstruye el DNS local; tras varios fallos aplica el DNS automático Fail-Safe para que la tarjeta no quede en 127.0.0.1.
 
 ---
 

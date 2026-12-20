@@ -56,6 +56,9 @@ struct LocalSlot {
     restart_error: Option<String>,
     /// 本地 DNS 服务运行过程中监听线程异常退出的说明（不是启动失败）。
     runtime_fault: Option<String>,
+    /// 本地 DNS 监听异常后的自动重建尝试次数与上次尝试时间。
+    auto_restart_attempts: u32,
+    last_auto_restart: Option<std::time::Instant>,
 }
 
 pub type StateListener = Box<dyn Fn() + Send + Sync>;
@@ -993,6 +996,8 @@ impl Core {
                 last_error: None,
                 restart_error: None,
                 runtime_fault: None,
+                auto_restart_attempts: 0,
+                last_auto_restart: None,
             }),
             listeners: Mutex::new(Vec::new()),
             show_window_handler: Mutex::new(None),
@@ -1310,44 +1315,157 @@ impl Core {
         }
     }
 
-    /// 检测本地 DNS 服务的监听线程是否异常退出；异常退出时标记保护失效并通知界面。
+    /// 本地 DNS 监听连续自动重建的最大尝试次数；超过后按 Fail-Safe 恢复自动 DNS，避免 127.0.0.1 长期黑洞。
+    const MAX_LOCAL_AUTO_RESTART_ATTEMPTS: u32 = 3;
+
+    fn local_service_healthy(&self) -> bool {
+        if self.simulated {
+            return self.local.lock().sim_running.is_some();
+        }
+        let healthy = {
+            let slot = self.local.lock();
+            match slot.service.as_ref() {
+                Some(s) => s.is_running() && s.probe_ipv4_tcp(),
+                None => false,
+            }
+        };
+        healthy
+    }
+
+    /// 自动重建本地 DNS 转发（调用方必须已持有 op_lock，且不在紧急恢复中）。
+    /// 返回 true 表示重建后探活成功；连续失败达到上限时返回 false，由调用方执行 Fail-Safe。
+    fn auto_restart_local_service_locked(&self, reason: &str) -> bool {
+        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
+            return false;
+        }
+        let enabled = {
+            let inner = self.inner.lock();
+            inner
+                .store
+                .state()
+                .local_proxy
+                .as_ref()
+                .and_then(|v| v.get("enabled"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        };
+        if !enabled {
+            return false;
+        }
+        if self.local_service_healthy() {
+            let mut slot = self.local.lock();
+            slot.auto_restart_attempts = 0;
+            slot.last_auto_restart = None;
+            return true;
+        }
+        // 不管旧服务是线程退出还是仅 TCP 探活失败，都先摘下来再重建，避免覆盖赋值时持锁 stop。
+        let old = {
+            let mut slot = self.local.lock();
+            slot.service.take()
+        };
+        if let Some(s) = old {
+            s.stop();
+        }
+        let (attempts, should_wait) = {
+            let slot = self.local.lock();
+            let attempts = slot.auto_restart_attempts;
+            let should_wait = slot
+                .last_auto_restart
+                .map(|t| t.elapsed() < Duration::from_secs(2 * attempts as u64))
+                .unwrap_or(false);
+            (attempts, should_wait)
+        };
+        if attempts >= Self::MAX_LOCAL_AUTO_RESTART_ATTEMPTS || should_wait {
+            return false;
+        }
+        {
+            let mut slot = self.local.lock();
+            slot.auto_restart_attempts = attempts + 1;
+            slot.last_auto_restart = Some(std::time::Instant::now());
+            slot.runtime_fault = Some("本地 DNS 转发服务异常退出，正在自动重建".into());
+        }
+        self.log(&format!(
+            "{}：正在自动重建本地 DNS 转发（第 {} 次尝试）",
+            reason,
+            attempts + 1
+        ));
+        self.try_restore_local_from_state_with_mode(true);
+        let healthy = self.local_service_healthy();
+        if healthy {
+            self.log("本地 DNS 转发已自动重建并恢复监听");
+        } else {
+            let err = {
+                let slot = self.local.lock();
+                slot.restart_error
+                    .clone()
+                    .or_else(|| slot.runtime_fault.clone())
+                    .unwrap_or_else(|| "未知原因".into())
+            };
+            self.log(&format!(
+                "本地 DNS 自动重建第 {} 次失败：{}",
+                attempts + 1,
+                err
+            ));
+        }
+        healthy
+    }
+
+    /// 检测本地 DNS 服务的监听线程是否异常退出；异常退出时尝试自动重建，
+    /// 连续失败则按 Fail-Safe 改回自动 DNS，避免系统 DNS 一直指向已停止的 127.0.0.1。
     fn check_local_service_health(&self) {
         if self.simulated || self.emergency_active.load(Ordering::Acquire) {
             return;
         }
-        let (died, svc) = {
+        let dead = {
             let mut slot = self.local.lock();
             let dead = slot
                 .service
                 .as_ref()
-                .map(|s| !s.is_running())
+                .map(|s| !s.is_running() || !s.probe_ipv4_tcp())
                 .unwrap_or(false);
             if dead {
-                let svc = slot.service.take();
+                slot.service = None;
                 slot.runtime_fault = Some("本地 DNS 转发服务异常退出：监听线程已停止".into());
-                (true, svc)
-            } else {
-                (false, None)
             }
+            dead
         };
-        if let Some(s) = svc {
-            s.stop();
-        }
-        let alive = {
-            let slot = self.local.lock();
-            slot.service
-                .as_ref()
-                .map(|s| s.is_running())
-                .unwrap_or(false)
-        };
+        let alive = self.local_service_healthy();
         {
             let mut nm = self.network_monitor.lock();
             nm["local_service_alive"] = Value::Bool(alive);
         }
-        if died {
-            self.log("检测到本地 DNS 转发服务异常退出，已把保护状态标记为失效（不会改用明文 DNS）");
-            let _ = self.refresh_locked(false);
-            self.notify();
+        if !dead {
+            return;
+        }
+        self.log("检测到本地 DNS 转发服务异常退出，准备自动重建（不会改用明文 DNS）");
+        let mut need_fail_safe = false;
+        {
+            let Some(_guard) = self.op_lock.try_lock() else {
+                let _ = self.refresh_locked(false);
+                self.notify();
+                return;
+            };
+            let epoch = self.emergency_epoch.load(Ordering::Acquire);
+            if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
+                let _ = self.refresh_locked(false);
+                self.notify();
+                return;
+            }
+            let healthy = self.auto_restart_local_service_locked("系统健康检查发现本地 DNS 停止");
+            if !healthy {
+                let attempts = self.local.lock().auto_restart_attempts;
+                if attempts >= Self::MAX_LOCAL_AUTO_RESTART_ATTEMPTS {
+                    need_fail_safe = true;
+                }
+            }
+        }
+        let _ = self.refresh_locked(false);
+        self.notify();
+        if need_fail_safe {
+            self.log(
+                "本地 DNS 转发连续自动重建失败，为避免系统 DNS 一直指向 127.0.0.1，现在按 Fail-Safe 改回自动获取（DHCP）",
+            );
+            let _ = self.reset_auto();
         }
     }
 
@@ -1853,6 +1971,11 @@ impl Core {
             )
         };
         let live_before = self.backend.read_system().ok();
+        if local_enabled && !self.simulated && !self.local_service_healthy() {
+            // 休眠/休眠恢复后监听可能已经失效：先自动重建，再把网卡 DNS 同步回本地转发。
+            self.auto_restart_local_service_locked(reason);
+        }
+        let _ = &live_before;
         let mut result_text = "已重新检查网络适配器".to_string();
         let mut snapshot_changed = false;
 
@@ -3516,6 +3639,8 @@ impl Core {
             slot.unknown_policy = None;
             slot.restart_error = None;
             slot.runtime_fault = None;
+            slot.auto_restart_attempts = 0;
+            slot.last_auto_restart = None;
             slot.service.take()
         };
         // 先释放 local 锁再等线程退出，保证关闭/退出过程中状态接口仍能响应。
@@ -3525,6 +3650,13 @@ impl Core {
     }
 
     fn try_restore_local_from_state(&self) {
+        self.try_restore_local_from_state_with_mode(false);
+    }
+
+    /// 从持久化状态恢复本地 DNS 转发。
+    /// `auto_restart=true` 表示这是监听异常后的自动重建：失败时保留“启用”状态，
+    /// 让健康检查可以继续重试并最终触发 Fail-Safe 恢复网络，而不是悄悄把开关关掉。
+    fn try_restore_local_from_state_with_mode(&self, auto_restart: bool) {
         let (enabled, provider_id, mode, domestic_id, unknown_policy_raw) = {
             let inner = self.inner.lock();
             let st = inner.store.state();
@@ -3609,6 +3741,8 @@ impl Core {
                 };
                 slot.restart_error = None;
                 slot.runtime_fault = None;
+                slot.auto_restart_attempts = 0;
+                slot.last_auto_restart = None;
                 drop(slot);
                 self.refresh_locked(true);
                 // 上次异常退出/被结束后，用户可能手动把网卡改回了自动获取；
@@ -3668,7 +3802,7 @@ impl Core {
                         obj.insert("restart_error".into(), Value::String(e.clone()));
                     }
                 }
-                if !was_managed {
+                if !was_managed && !auto_restart {
                     if let Some(obj) = st.local_proxy.as_mut().and_then(|v| v.as_object_mut()) {
                         obj.insert("enabled".into(), Value::Bool(false));
                     }

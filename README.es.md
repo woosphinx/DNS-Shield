@@ -76,6 +76,12 @@ Se divide en **Configuración local** y **Salida DNS**, cada una con cuatro esta
 - Surte efecto tras reiniciar el navegador; al desactivarlo se restauran las políticas originales y se eliminan las reglas de firewall.
 - Mientras está activado se limita el UDP directo del navegador, por lo que algunas llamadas de audio/vídeo web pueden verse afectadas; desactiva el interruptor para restaurarlas.
 
+### Núcleo en segundo plano independiente; la ventana es solo la interfaz
+
+- El reenvío DNS local, el enrutamiento inteligente, la comprobación del proxy y el mantenimiento del DNS del sistema los realiza un proceso núcleo independiente en segundo plano; cerrar la ventana o un fallo de la interfaz no detiene el reenvío.
+- Al reabrir la aplicación se reconecta automáticamente al núcleo activo; solo una salida explícita permite al núcleo limpiar y restaurar el DNS del sistema.
+- Tras suspensión / hibernación, cambios de red o un fallo de escucha, el núcleo comprueba y reconstruye el DNS local automáticamente; tras 3 fallos consecutivos aplica el DNS automático Fail-Safe para que la tarjeta no quede atascada en `127.0.0.1`.
+
 ### Experiencia de uso y actualizaciones automáticas
 
 - Las operaciones largas (activar, desactivar, prueba de velocidad, prueba de fuga, diagnóstico, aplicar configuración) muestran una ventana de progreso con pasos, animación y tiempo transcurrido.
@@ -164,6 +170,15 @@ Consulta [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) para la estructura del proye
 ---
 
 ## Historial de versiones
+
+### Cambios de la v1.3.1 respecto a la v1.3.0
+
+**Añadido y mejorado:**
+
+- **Núcleo en segundo plano independiente**: el reenvío DNS local, el enrutamiento inteligente, la comprobación del proxy y el mantenimiento del DNS del sistema pasan a un proceso en segundo plano separado, mientras la ventana es solo la interfaz de control; cerrar la ventana o un fallo de la interfaz no interrumpe el reenvío DNS y reabrir la aplicación se reconecta automáticamente.
+- **Auto-recuperación tras suspensión / hibernación**: el núcleo comprueba la escucha DNS local y la reconstruye automáticamente tras suspensión, hibernación o cambios de red; tras 3 fallos consecutivos aplica el DNS automático Fail-Safe para que la tarjeta no quede atascada en `127.0.0.1`.
+- **Salida más clara**: cerrar la ventana solo cierra la interfaz; salir explícitamente permite al núcleo limpiar el reenvío local y restaurar el DNS original.
+- Interfaz y documentación sincronizadas en los cinco idiomas.
 
 ### Cambios de la v1.3.0 respecto a la v1.2.0
 
