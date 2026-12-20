@@ -171,6 +171,14 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for project structure, CLI flags,
 
 ## Release notes
 
+### What changed in v1.3.2 since v1.3.1
+
+**Idle UI optimization:**
+
+- Always-on home animations now play only while an operation is running, so the idle screen stops redrawing continuously.
+- When the window is hidden to the tray or minimized, UI polling and animations pause and the WebView2 is hidden; reopening refreshes the state immediately.
+- The background core, local DNS forwarding, and smart routing are unchanged.
+
 ### What changed in v1.3.1 since v1.3.0
 
 **Added and improved:**

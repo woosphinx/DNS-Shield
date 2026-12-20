@@ -1,10 +1,10 @@
-# DNS Shield v1.3.1 — Guía de uso
+# DNS Shield v1.3.2 — Guía de uso
 
 [简体中文](GUIDE.md) | [繁體中文（香港）](GUIDE.zh-TW.md) | [English](GUIDE.en.md) | [Français](GUIDE.fr.md) | **Español**
 
 [Volver al README](../README.es.md)
 
-Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde está el control, qué pulsar, qué debe verse y cómo recuperarse si algo falla. Las capturas proceden de la interfaz real de v1.3.1; los nombres de red y las direcciones IP están ocultos.
+Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde está el control, qué pulsar, qué debe verse y cómo recuperarse si algo falla. Las capturas proceden de la interfaz real de v1.3.2; los nombres de red y las direcciones IP están ocultos.
 
 ---
 
@@ -20,7 +20,7 @@ Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde
 
 ### Pasos de inicio
 
-1. Descarga `DNSShield-v1.3.1-windows-x64.zip` desde GitHub Releases y descomprímelo.
+1. Descarga `DNSShield-v1.3.2-windows-x64.zip` desde GitHub Releases y descomprímelo.
 2. Comprueba que `DNSShield.exe` y `WebView2Loader.dll` estén en la **misma carpeta**; sin la DLL la aplicación no se abre.
 3. Haz clic derecho en `DNSShield.exe` y elige **Ejecutar como administrador**.
 4. Se abre la ventana principal. Cerrar la ventana solo cierra la interfaz; el núcleo en segundo plano sigue con el reenvío DNS local y la protección del DNS del sistema.

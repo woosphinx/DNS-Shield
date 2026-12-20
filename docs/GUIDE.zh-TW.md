@@ -1,10 +1,10 @@
-# DNS Shield v1.3.1 使用說明書
+# DNS Shield v1.3.2 使用說明書
 
 [简体中文](GUIDE.md) | **繁體中文（香港）** | [English](GUIDE.en.md) | [Français](GUIDE.fr.md) | [Español](GUIDE.es.md)
 
 [返回 README](../README.zh-TW.md)
 
-這是一份按介面操作順序整理的使用說明。每個功能都寫清楚入口在哪、點哪裡、會看到什麼，以及出問題時怎麼還原。截圖來自 v1.3.1 的實際介面，圖中的網絡名稱和 IP 已做隱藏處理。
+這是一份按介面操作順序整理的使用說明。每個功能都寫清楚入口在哪、點哪裡、會看到什麼，以及出問題時怎麼還原。截圖來自 v1.3.2 的實際介面，圖中的網絡名稱和 IP 已做隱藏處理。
 
 ---
 
@@ -20,7 +20,7 @@
 
 ### 啓動步驟
 
-1. 到 GitHub Releases 下載 `DNSShield-v1.3.1-windows-x64.zip` 並解壓。
+1. 到 GitHub Releases 下載 `DNSShield-v1.3.2-windows-x64.zip` 並解壓。
 2. 確認 `DNSShield.exe` 和 `WebView2Loader.dll` 在**同一個檔案夾**裡，缺少 DLL 時程式打不開。
 3. 右鍵 `DNSShield.exe`，選擇**以管理員身份執行**。
 4. 程式啓動後顯示主介面；關閉視窗只會關閉介面，後台核心仍在後台繼續提供本地 DNS 轉發和系統 DNS 保護。

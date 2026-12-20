@@ -131,7 +131,8 @@ button:focus-visible { outline: 2px solid rgba(62, 224, 208, 0.7); outline-offse
 }
 .side-status-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--text); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
-.status-dot.on { background: var(--green); box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.14); animation: pulseDot 2.2s ease-in-out infinite; }
+.status-dot.on { background: var(--green); box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.14); }
+body.is-busy .status-dot.on { animation: pulseDot 2.2s ease-in-out infinite; }
 .status-dot.warn { background: var(--amber); box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.14); }
 .side-status-text { margin-top: 6px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); word-break: break-word; }
 .side-foot { padding: 12px 6px 0; font-size: 10.5px; letter-spacing: 0.4px; color: var(--text-3); text-align: center; }
@@ -353,9 +354,9 @@ button:focus-visible { outline: 2px solid rgba(62, 224, 208, 0.7); outline-offse
   inset: -7px;
   border-radius: 32px;
   border: 1px solid rgba(62, 224, 208, 0.24);
-  animation: breathe 3.2s ease-in-out infinite;
   pointer-events: none;
 }
+body.is-busy .hero.ok .hero-emblem::after { animation: breathe 3.2s ease-in-out infinite; }
 .hero.warn .hero-emblem { color: #fcd34d; background: linear-gradient(145deg, rgba(251, 191, 36, 0.16), rgba(251, 113, 133, 0.08)); border-color: rgba(251, 191, 36, 0.32); }
 .hero-copy { min-width: 0; }
 .eyebrow { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--cyan); text-transform: uppercase; }
@@ -906,6 +907,10 @@ button:focus-visible { outline: 2px solid rgba(62, 224, 208, 0.7); outline-offse
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+/* 窗口隐藏到托盘或最小化后，WebView2 本身也会被隐藏，这里同时把残留动画停掉。 */
+html.window-hidden *, html.window-hidden *::before, html.window-hidden *::after {
+  animation-play-state: paused !important;
 }
 
 /* ============================================================

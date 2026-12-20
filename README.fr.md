@@ -171,6 +171,14 @@ Voir [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) pour la structure du projet, les
 
 ## Historique des versions
 
+### Ce qui change dans la v1.3.2 par rapport à la v1.3.1
+
+**Optimisation de l'interface au repos :**
+
+- Les animations permanentes de l'accueil ne s'exécutent que pendant une opération ; l'écran au repos ne se redessine plus en continu.
+- Lorsque la fenêtre est masquée dans la zone de notification ou réduite, l'interrogation et les animations de l'interface sont mises en pause et WebView2 est masqué ; la réouverture actualise immédiatement l'état.
+- Le cœur d'arrière-plan, la redirection DNS locale et le routage intelligent restent inchangés.
+
 ### Ce qui change dans la v1.3.1 par rapport à la v1.3.0
 
 **Ajouté et amélioré :**

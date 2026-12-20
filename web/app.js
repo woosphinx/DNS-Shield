@@ -55,10 +55,56 @@
     updateDownloading: false,
     updateChecking: false,
     lastUpdateStage: '',
+    windowHidden: false,
+    lastPaused: false,
   };
   let S = null;
+  let pollTimer = null;
 
   const $ = (selector, root) => (root || document).querySelector(selector);
+
+  function isRenderingPaused() {
+    return !!(ui.windowHidden || document.hidden);
+  }
+
+  function syncBusyVisual() {
+    document.body.classList.toggle('is-busy', !!(ui.busy || (ui.overlay && ui.overlay.type === 'loading')));
+  }
+
+  function startPolling() {
+    if (!pollTimer) pollTimer = window.setInterval(poll, 2600);
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  // 窗口隐藏到托盘或最小化后停止轮询和动画；重新显示时立刻刷新一次。
+  function syncWindowVisibility() {
+    const paused = isRenderingPaused();
+    document.documentElement.classList.toggle('window-hidden', paused);
+    if (paused === ui.lastPaused) return paused;
+    ui.lastPaused = paused;
+    if (paused) {
+      stopPolling();
+    } else {
+      startPolling();
+      if (S) {
+        poll();
+        if (ui.overlay && ui.overlay.type === 'loading') renderOverlay();
+      }
+    }
+    return paused;
+  }
+
+  window.__dnsshieldSetHidden = function (hidden) {
+    ui.windowHidden = !!hidden;
+    syncWindowVisibility();
+  };
+  document.addEventListener('visibilitychange', syncWindowVisibility);
   const pad2 = (n) => String(n).padStart(2, '0');
 
   function esc(value) {
@@ -486,12 +532,13 @@
     workTicker = window.setInterval(() => {
       const ov = ui.overlay;
       if (!ov || ov.type !== 'loading') { stopWorkTicker(); return; }
+      if (isRenderingPaused()) return;
       const el = document.getElementById('workElapsed');
       if (el && ov.startedAt) {
         const seconds = Math.max(0, Math.floor((Date.now() - ov.startedAt) / 1000));
         el.textContent = T('已等待 {0} 秒').replace('{0}', String(seconds));
       }
-    }, 250);
+    }, 500);
   }
 
   // 显示一个带步骤和动画的操作进度窗口。所有会等待后台的操作都走这里，
@@ -525,7 +572,7 @@
           if (!ov || ov.type !== 'loading' || ov.startedAt !== startedAt) return;
           if (idx > (ov.stepIndex || 0)) {
             ov.stepIndex = idx;
-            renderOverlay();
+            if (!isRenderingPaused()) renderOverlay();
           }
         }, every * i));
       }
@@ -558,6 +605,7 @@
   }
 
   function renderOverlay() {
+    syncBusyVisual();
     const el = $('#overlay');
     if (!el) return;
     const ov = ui.overlay;
@@ -696,7 +744,7 @@
     $('#sideStatus').innerHTML = '<div class="side-status-head"><span class="status-dot ' + dot + '"></span><span>' + esc(title) + '</span></div>' +
       '<div class="side-status-text">' + esc(text) + '</div>';
     const foot = document.querySelector('.side-foot');
-    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.1';
+    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.2';
     if (foot) {
       const u = S.update || {};
       const info = updateStatusInfo(u);
@@ -1682,7 +1730,7 @@
       [T('当前状态'), esc(stateText)],
       [T('数据目录'), '<span class="sys-value mono">' + esc(meta.data_dir || '—') + '</span>'],
       [T('日志文件'), '<span class="sys-value mono">' + esc(meta.log_file || T('没有记录')) + '</span>'],
-      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.1')],
+      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.2')],
       [T('自动更新'), updateGuideSummary(S.update || {})],
     ].map((row) => '<div class="sys-row"><span class="sys-label">' + row[0] + '</span><span class="sys-value">' + row[1] + '</span></div>').join('');
 
@@ -2195,6 +2243,7 @@
 
   /* ------------------------------------------------------------ 总渲染 */
   function render() {
+    syncBusyVisual();
     if (!S) return;
     renderChrome();
     renderHomePage();
@@ -2944,7 +2993,7 @@
 
   /* ------------------------------------------------------------ 轮询同步 */
   async function poll() {
-    if (!S || ui.busy || ui.polling || document.hidden) return;
+    if (!S || ui.busy || ui.polling || isRenderingPaused()) return;
     ui.polling = true;
     try {
       const res = await api('/api/state');
@@ -3417,8 +3466,9 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     bindEvents();
+    const paused = syncWindowVisibility();
     boot(false);
-    window.setInterval(poll, 2600);
+    if (!paused) startPolling();
   });
 })();
 

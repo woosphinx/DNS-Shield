@@ -171,6 +171,14 @@ Consulta [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) para la estructura del proye
 
 ## Historial de versiones
 
+### Cambios de la v1.3.2 respecto a la v1.3.1
+
+**Optimización de la interfaz en reposo:**
+
+- Las animaciones permanentes de la pantalla principal solo se reproducen durante una operación; la pantalla en reposo deja de redibujarse continuamente.
+- Cuando la ventana se oculta en la bandeja o se minimiza, se pausan la consulta y las animaciones de la interfaz y se oculta WebView2; al reabrir se actualiza el estado de inmediato.
+- El núcleo en segundo plano, el reenvío DNS local y el enrutamiento inteligente no cambian.
+
 ### Cambios de la v1.3.1 respecto a la v1.3.0
 
 **Añadido y mejorado:**

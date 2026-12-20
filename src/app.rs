@@ -372,6 +372,20 @@ fn bring_to_front(window: &tao::window::Window) {
     window.set_focus();
 }
 
+/// 窗口隐藏或最小化时，让 WebView2 停止可见渲染，并通知前端暂停轮询和动画。
+/// 重新显示时恢复可见性并立即刷新一次界面，避免隐藏期间状态过期。
+fn set_ui_suspended(webview: &wry::WebView, suspended: bool) {
+    if suspended {
+        let _ = webview
+            .evaluate_script("window.__dnsshieldSetHidden && window.__dnsshieldSetHidden(true);");
+        let _ = webview.set_visible(false);
+    } else {
+        let _ = webview.set_visible(true);
+        let _ = webview
+            .evaluate_script("window.__dnsshieldSetHidden && window.__dnsshieldSetHidden(false);");
+    }
+}
+
 /// 桌面端现在只是 UI：所有状态和操作都通过本地 HTTP 接口交给独立的后台核心。
 /// 关闭窗口或 UI 崩溃不会停止后台核心，本地 DNS 转发会继续运行。
 pub fn run_desktop(
@@ -519,8 +533,11 @@ pub fn run_desktop(
     }
 
     // 正常启动显示窗口；开机自启时只留在托盘，用户再次打开程序或点托盘图标时再显示
+    let mut ui_suspended = start_hidden;
     if !start_hidden {
         bring_to_front(&window);
+    } else {
+        set_ui_suspended(&webview, true);
     }
 
     let log_file_for_loop = log_file.clone();
@@ -534,14 +551,42 @@ pub fn run_desktop(
                 if tray_enabled {
                     // 点叉只隐藏 UI 到托盘；后台核心和本地 DNS 转发继续运行
                     window.set_visible(false);
+                    if !ui_suspended {
+                        ui_suspended = true;
+                        set_ui_suspended(&webview, true);
+                    }
                 } else {
                     // 无托盘模式：只退出 UI，后台核心仍然常驻
                     *control_flow = ControlFlow::Exit;
                 }
             }
+            Event::WindowEvent {
+                event: WindowEvent::Resized(_),
+                ..
+            } => {
+                let should_suspend = window.is_minimized() || !window.is_visible();
+                if should_suspend != ui_suspended {
+                    ui_suspended = should_suspend;
+                    set_ui_suspended(&webview, should_suspend);
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::Focused(true),
+                ..
+            } => {
+                // 兼容外部 ShowWindow / 托盘唤起：窗口重新可见并获得焦点时恢复 WebView2 渲染。
+                if ui_suspended && window.is_visible() && !window.is_minimized() {
+                    ui_suspended = false;
+                    set_ui_suspended(&webview, false);
+                }
+            }
             Event::UserEvent(ue) => match ue {
                 UserEvent::ShowWindow => {
                     bring_to_front(&window);
+                    if ui_suspended {
+                        ui_suspended = false;
+                        set_ui_suspended(&webview, false);
+                    }
                 }
                 UserEvent::Reload(url) => {
                     let _ = webview.load_url(&url);
@@ -561,6 +606,10 @@ pub fn run_desktop(
                 UserEvent::Menu(id) => match id.as_str() {
                     "open" => {
                         bring_to_front(&window);
+                        if ui_suspended {
+                            ui_suspended = false;
+                            set_ui_suspended(&webview, false);
+                        }
                     }
                     "quit" => {
                         // 主动退出：请求后台核心清理并恢复系统 DNS，然后 UI 退出
