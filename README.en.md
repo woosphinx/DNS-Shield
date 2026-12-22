@@ -115,7 +115,7 @@ DNS Shield does not require ordinary users to deploy their own authoritative DNS
 
 ## Download and quick start
 
-Download the latest release from [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest). The current stable version is **v1.3.2**.
+Download the latest release from [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest). The current stable version is **v1.3.4**.
 
 ### Requirements
 
@@ -200,8 +200,10 @@ This project is licensed under the [MIT License](LICENSE).
 
 | Version | Highlights |
 | --- | --- |
+| **v1.3.4** | On startup or network change, verify that the configured local or transparent proxy is ready before taking over DNS with `127.0.0.1`; while the proxy is not ready, keep DHCP and show “Waiting for local proxy”, then automatically restore split DNS once it becomes available; local DNS health checks now require two consecutive probe failures before rebuilding; fixed PowerShell scripts exceeding the command-line length limit that caused automatic DNS reset failures. |
+| **v1.3.3** | Automatically detect captive portals (hotel / airport / public Wi-Fi), fall back to DHCP temporarily and show “Waiting for network sign-in”, then restore local DNS forwarding automatically after sign-in or network recovery; raised the autostart backend wait limit from 20 to 90 seconds to fix the UI exiting too early at logon. |
 | **v1.3.2** | Home idle animations now play only during operations; UI rendering and polling pause when the window is hidden or minimized and refresh immediately when reopened; background DNS forwarding is unaffected; multilingual docs synchronized. |
 | **v1.3.1** | Local DNS forwarding moved into a standalone background core, so closing the window or exiting the UI does not interrupt DNS; after sleep / hibernation, the local listener is probed and rebuilt automatically; repeated failures trigger Fail-Safe automatic DNS; close-window and explicit-quit behavior are clearly separated. |
 | **v1.3.0** | DNS leak check upgraded to “local configuration + DNS egress”; IPv6 DNS protection and dynamic adapter monitoring strengthened; Fail Closed and emergency recovery; optional browser WebRTC leak protection (off by default); Home DNS selection and single-DNS mode; unknown domains now default to prefer overseas. |
 
-For complete release notes, see [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases). Per-version files are kept in the repository: [v1.3.2](RELEASE_NOTES_v1.3.2.md), [v1.3.1](RELEASE_NOTES_v1.3.1.md), [v1.3.0](RELEASE_NOTES_v1.3.0.md). Future feature updates will increment the minor version.
+For complete release notes, see [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases). Per-version files are kept in the repository: [v1.3.4](RELEASE_NOTES_v1.3.4.md), [v1.3.3](RELEASE_NOTES_v1.3.3.md), [v1.3.2](RELEASE_NOTES_v1.3.2.md), [v1.3.1](RELEASE_NOTES_v1.3.1.md), [v1.3.0](RELEASE_NOTES_v1.3.0.md). Future feature updates will increment the minor version.

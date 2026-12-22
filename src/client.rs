@@ -198,7 +198,9 @@ pub fn ensure_daemon(
         }
     }
     spawn_daemon(data_dir, simulate, preferred_port)?;
-    wait_for_daemon(data_dir, Duration::from_secs(20))
+    // 开机登录瞬间系统繁忙，PowerShell 读取网卡 / 写入 DNS 可能耗时二三十秒；
+    // 超时太短会让自启动界面误判失败并退出（计划任务返回 1），所以这里留足 90 秒。
+    wait_for_daemon(data_dir, Duration::from_secs(90))
         .ok_or_else(|| "后台核心启动超时，请检查是否有安全软件拦截或 53 端口被占用".to_string())
 }
 

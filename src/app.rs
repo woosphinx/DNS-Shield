@@ -50,6 +50,21 @@ fn status_summary(state: &Value) -> String {
         .get("encrypted")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let captive_fallback = status
+        .get("captive_fallback")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let wait_kind = status
+        .get("captive_fallback_kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("captive");
+    if captive_fallback {
+        return if wait_kind == "proxy" {
+            "等待本地代理就绪 · 已临时改用自动 DNS".to_string()
+        } else {
+            "等待网络登录 · 已临时改用自动 DNS".to_string()
+        };
+    }
     match active {
         Some(pid) => {
             let name = provider_name(state, pid);

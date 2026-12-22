@@ -115,7 +115,7 @@ DNS 泄露检测不是只看一个结果，而是拆成三个层面：
 
 ## 下载与快速上手
 
-前往 [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest) 下载最新版本。当前正式版本为 **v1.3.2**。
+前往 [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest) 下载最新版本。当前正式版本为 **v1.3.4**。
 
 ### 系统要求
 
@@ -200,8 +200,10 @@ cargo build --release
 
 | 版本 | 主要变化 |
 | --- | --- |
+| **v1.3.4** | 开机 / 网络切换时先确认本地代理或透明代理已就绪再用 `127.0.0.1` 接管 DNS，代理未就绪时保持 DHCP 并显示「等待代理就绪」，代理可用后自动恢复分流；本地 DNS 探活改为连续两次失败才重建；修复 PowerShell 脚本超过命令行长度上限导致恢复自动 DNS 失败的问题。 |
+| **v1.3.3** | 酒店 / 机场 / 公共 Wi-Fi 等需要网页登录的网络自动识别并临时回退 DHCP，显示「等待网络登录」，登录或网络恢复后自动重新启用本地 DNS 转发；开机自启动后台核心等待上限由 20 秒提高到 90 秒，修复登录时界面提前退出的问题。 |
 | **v1.3.2** | 首页待机动画改为仅操作中播放；窗口隐藏或最小化时暂停界面渲染与轮询，重新打开立即刷新状态；后台 DNS 转发不受影响；多语言文档同步。 |
 | **v1.3.1** | 本地 DNS 转发移入独立后台核心，关闭窗口或界面退出不中断 DNS；睡眠 / 休眠恢复后自动探测并重建本地监听；连续失败时 Fail-Safe 改回自动 DNS；明确区分关闭窗口与主动退出。 |
 | **v1.3.0** | DNS 泄露检测升级为「本机配置检测 + DNS 出口检测」；强化 IPv6 DNS 防护与网络适配器动态监控；Fail Closed 与应急恢复；浏览器 WebRTC 防泄露（默认关闭）；首页 DNS 选择与单点模式；未知域名策略默认改为国外优先。 |
 
-完整更新说明见 [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases)，仓库内保留各版本记录：[v1.3.2](RELEASE_NOTES_v1.3.2.md)、[v1.3.1](RELEASE_NOTES_v1.3.1.md)、[v1.3.0](RELEASE_NOTES_v1.3.0.md)。后续功能更新将按小版本号递增。
+完整更新说明见 [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases)，仓库内保留各版本记录：[v1.3.4](RELEASE_NOTES_v1.3.4.md)、[v1.3.3](RELEASE_NOTES_v1.3.3.md)、[v1.3.2](RELEASE_NOTES_v1.3.2.md)、[v1.3.1](RELEASE_NOTES_v1.3.1.md)、[v1.3.0](RELEASE_NOTES_v1.3.0.md)。后续功能更新将按小版本号递增。

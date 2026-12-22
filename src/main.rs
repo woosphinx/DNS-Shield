@@ -8,6 +8,7 @@ mod app;
 #[cfg(test)]
 mod automation_tests;
 mod autostart;
+mod captive;
 mod client;
 mod core;
 mod diagnose;
@@ -33,7 +34,7 @@ mod webrtc_guard;
 use core::Core;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.3.2";
+pub const VERSION: &str = "1.3.4";
 
 #[derive(Default)]
 struct Args {
@@ -419,7 +420,18 @@ fn main() {
                 start_ui(data_dir, log_file, args);
             }
             MutexState::AlreadyRunning => {
-                if !args.autostart {
+                if args.autostart {
+                    // 开机自启动时界面可能已经手动打开，但后台核心未必还在；
+                    // 这里再确保一次后台核心存在，避免只留下界面没有转发核心。
+                    if let Err(e) = client::ensure_daemon(&data_dir, args.simulate, args.port) {
+                        logging::log_line(
+                            &log_file,
+                            "ERROR",
+                            "main",
+                            &format!("开机自启动确认后台核心失败：{}", e),
+                        );
+                    }
+                } else {
                     let shown = show_existing_ui_window();
                     logging::log_line(
                         &log_file,

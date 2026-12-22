@@ -281,6 +281,29 @@
     return !!(S && S.status && S.status.mode === 'local');
   }
 
+  function captiveFallbackActive() {
+    const st = (S && S.status) || {};
+    const lp = (S && S.local_proxy) || {};
+    return !!(st.captive_fallback || lp.captive_fallback);
+  }
+
+  function captiveWaitKind() {
+    const st = (S && S.status) || {};
+    const lp = (S && S.local_proxy) || {};
+    return (st.captive_fallback_kind || lp.captive_fallback_kind || 'captive');
+  }
+
+  function captiveFallbackLabel() {
+    return T(captiveWaitKind() === 'proxy' ? '等待代理就绪' : '等待网络登录');
+  }
+
+  function captiveFallbackText() {
+    if (captiveWaitKind() === 'proxy') {
+      return T('本地代理还没准备好，已临时改用自动 DNS（DHCP）；等本地代理启动并能访问加密上游后，会自动重新启用本地 DNS 转发。');
+    }
+    return T('当前网络需要登录或暂时无法上网，已临时改用自动 DNS（DHCP）；登录酒店 / 公共 Wi-Fi 后会自动重新启用本地 DNS 转发。');
+  }
+
   function regionKnownCn() {
     return !!(ui.regionInfo && ui.regionInfo.ok && ui.regionInfo.is_mainland_china);
   }
@@ -307,6 +330,7 @@
   }
 
   function protectionStateLabel() {
+    if (captiveFallbackActive()) return captiveFallbackLabel();
     if (protectionOn()) return T('已开启');
     if (protectionConfigured()) return T('保护失效');
     return T('未开启');
@@ -314,6 +338,7 @@
 
   /* 普通用户只看四个最终状态：已保护 / 未保护、已验证 / 未验证 / 未启用 等 */
   function simpleDnsStatus() {
+    if (captiveFallbackActive()) return { ok: false, label: captiveFallbackLabel(), cls: 'warn' };
     const ok = protectionOn();
     return { ok, label: ok ? T('已保护') : T('未保护'), cls: ok ? 'ok' : 'bad' };
   }
@@ -327,10 +352,14 @@
     }
     const eg = proxyEgress();
     if (eg && eg.verified) return { label: T('已验证'), cls: 'ok', state: 'verified' };
+    if (captiveFallbackActive() && captiveWaitKind() === 'proxy') {
+      return { label: captiveFallbackLabel(), cls: 'warn', state: 'waiting' };
+    }
     return { label: T('未验证'), cls: 'warn', state: 'unverified' };
   }
 
   function simpleIpv6Status() {
+    if (captiveFallbackActive()) return { label: captiveFallbackLabel(), cls: 'warn' };
     const st = (S && S.status) || {};
     if (!st.v6_expected && !st.v6_available) {
       return { label: T('未启用'), cls: 'muted' };
@@ -705,8 +734,13 @@
       : T('在下面选一个服务商，点“启用”就行');
     const lp = S.local_proxy || {};
     if (isLocalMode()) {
-      title = T('本地 DNS 转发');
-      if (lp.running && st.leak_protected && !st.protection_failed) {
+      if (captiveFallbackActive()) {
+        dot = 'warn';
+        title = captiveFallbackLabel();
+        text = captiveFallbackText();
+      } else {
+        title = T('本地 DNS 转发');
+        if (lp.running && st.leak_protected && !st.protection_failed) {
         dot = 'on';
         text = T('查询先交给本机程序，再发给 ') + (lp.upstream_name || (active ? T(active.name) : T('未知'))) + (isTransparentProxy(S.proxy) ? T('（经透明代理）') : (S.proxy && S.proxy.enabled ? T('（经过本地代理）') : T('（直接连接）')));
       } else if (lp.running) {
@@ -717,6 +751,7 @@
         dot = 'warn';
         title = T('保护失效');
         text = T('本地 DNS 转发没有运行。系统 DNS 可能仍指向 127.0.0.1，域名查询会失败，不会改用明文 DNS。请到「代理与诊断」重新开启，或恢复自动 DNS。');
+      }
       }
     } else if (active && st.leak_protected && !st.protection_failed) {
       dot = 'on';
@@ -736,7 +771,7 @@
       text = T('系统 DNS 已改成 ') + T(active.name) + T('，但加密设置没成功，请重新启用一次');
     }
     const rep = S.leak_report;
-    if (rep && !rep.stale && rep.verdict !== 'protected' && active && (st.encrypted || isLocalMode())) {
+    if (rep && !rep.stale && rep.verdict !== 'protected' && active && (st.encrypted || isLocalMode()) && !captiveFallbackActive()) {
       dot = 'warn';
       title = isLocalMode() ? T('本地 DNS 转发') : T('加密 DNS 已开启');
       text = (rep.verdict === 'leaking' ? T('泄露检测发现了问题，') : rep.verdict === 'unknown' ? T('泄露检测有未知项，不能判定安全，') : T('泄露检测有几点提醒，')) + T('点“泄露检测”查看详情');
@@ -744,7 +779,7 @@
     $('#sideStatus').innerHTML = '<div class="side-status-head"><span class="status-dot ' + dot + '"></span><span>' + esc(title) + '</span></div>' +
       '<div class="side-status-text">' + esc(text) + '</div>';
     const foot = document.querySelector('.side-foot');
-    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.2';
+    const ver = (S.meta && S.meta.version) ? S.meta.version : '1.3.4';
     if (foot) {
       const u = S.update || {};
       const info = updateStatusInfo(u);
@@ -1173,7 +1208,12 @@
     let heroDesc = T('打开右侧开关即可开启保护。');
     if (local) {
       heroIcon = 'lock';
-      if (localRunning && st.leak_protected && !st.protection_failed) {
+      if (captiveFallbackActive()) {
+        heroClass = 'warn';
+        heroIcon = 'alert';
+        heroTitle = captiveFallbackLabel();
+        heroDesc = captiveFallbackText();
+      } else if (localRunning && st.leak_protected && !st.protection_failed) {
         heroClass = 'ok';
         heroTitle = actualSplit ? T('智能分流已开启') : T('加密 DNS 已开启');
         heroDesc = actualSplit
@@ -1241,9 +1281,9 @@
       ? fmtTime(S.leak_report.checked_at)
       : T('还没检测');
     const statusGrid = '<div class="home-status-grid">' +
-      statusTile('DNS 加密', dnsSimple, protectionOn() ? T('当前查询已受保护') : (protectionConfigured() ? T('保护未完全生效') : T('打开上方开关即可开启'))) +
-      statusTile('DNS 代理', proxySimple, proxySimple.state === 'off' ? T('没有走代理') : (proxySimple.state === 'verified' ? T('代理路径已确认') : T('无法确认代理路径'))) +
-      statusTile('IPv6 DNS', v6Simple, v6Simple.cls === 'muted' ? T('系统未启用 IPv6') : '') +
+      statusTile('DNS 加密', dnsSimple, captiveFallbackActive() ? captiveFallbackLabel() : (protectionOn() ? T('当前查询已受保护') : (protectionConfigured() ? T('保护未完全生效') : T('打开上方开关即可开启')))) +
+      statusTile('DNS 代理', proxySimple, proxySimple.state === 'off' ? T('没有走代理') : (proxySimple.state === 'verified' ? T('代理路径已确认') : (proxySimple.state === 'waiting' ? T('代理可用后会自动恢复') : T('无法确认代理路径')))) +
+      statusTile('IPv6 DNS', v6Simple, v6Simple.cls === 'muted' ? T('系统未启用 IPv6') : (captiveFallbackActive() ? captiveFallbackLabel() : '')) +
       '<div class="home-status-tile is-' + leakSimple.cls + '">' +
         '<div class="home-status-label">' + T('DNS 泄露检测') + '</div>' +
         '<div class="home-status-value"><span class="state-dot ' + leakSimple.cls + '"></span>' + esc(leakSimple.label) + '</div>' +
@@ -1413,7 +1453,12 @@
     if (local) {
       const upstreamName = lp.upstream_name || (active ? T(active.name) : T('未知上游'));
       const routeText = dnsTrans ? (dnsTp.verified ? T('经透明代理，代理路径已验证') : T('经透明代理，代理路径未验证')) : (S.proxy && S.proxy.enabled ? T('经过本地代理 ') + (S.proxy.host || '127.0.0.1') + ':' + (S.proxy.port || '') : T('直接连接'));
-      if (lp.running && st.leak_protected && !st.protection_failed) {
+      if (captiveFallbackActive()) {
+        heroClass = 'warn';
+        heroIcon = 'alert';
+        heroTitle = captiveFallbackLabel();
+        heroDesc = captiveFallbackText();
+      } else if (lp.running && st.leak_protected && !st.protection_failed) {
         heroClass = 'ok';
         heroTitle = T('本地 DNS 转发已开启');
         heroIcon = 'lock';
@@ -1458,7 +1503,8 @@
     }
     if (local) {
       pills.push('<span class="pill info">' + icon('route') + T('本地 DNS 转发 · 127.0.0.1:53</span>'));
-      if (lp.running && st.leak_protected && !st.protection_failed) pills.push('<span class="pill good">' + icon('shield') + T('转发中 · 不会改用明文 DNS</span>'));
+      if (captiveFallbackActive()) pills.push('<span class="pill warn">' + icon('alert') + esc(captiveFallbackLabel()) + '</span>');
+      else if (lp.running && st.leak_protected && !st.protection_failed) pills.push('<span class="pill good">' + icon('shield') + T('转发中 · 不会改用明文 DNS</span>'));
       else if (lp.running) pills.push('<span class="pill danger">' + icon('alert') + T('保护失效 · 不会改用明文 DNS</span>'));
       else pills.push('<span class="pill danger">' + icon('alert') + T('本地转发没有运行 · 保护失效</span>'));
       if (dnsTrans) {
@@ -1476,8 +1522,10 @@
         else if (eg && eg.mode === 'direct' && !eg.verified) pills.push('<span class="pill warn">' + icon('alert') + T('加密上游不可用</span>'));
         else pills.push('<span class="pill">' + icon('lock') + T('加密请求直接发出</span>'));
       }
-      if (st.v6_expected && st.v6_synced) pills.push('<span class="pill good">' + icon('globe') + T('IPv6 DNS 已同步 (::1)</span>'));
-      else if (st.v6_expected) pills.push('<span class="pill warn">' + icon('alert') + T('IPv6 DNS 没有同步</span>'));
+      if (!captiveFallbackActive()) {
+        if (st.v6_expected && st.v6_synced) pills.push('<span class="pill good">' + icon('globe') + T('IPv6 DNS 已同步 (::1)</span>'));
+        else if (st.v6_expected) pills.push('<span class="pill warn">' + icon('alert') + T('IPv6 DNS 没有同步</span>'));
+      }
     } else if (active) {
       if (st.strict) pills.push('<span class="pill good">' + icon('shield') + T('强制使用加密 DNS</span>'));
       else if (st.encrypted) pills.push('<span class="pill warn">' + icon('alert') + T('允许回退到普通 DNS</span>'));
@@ -1730,7 +1778,7 @@
       [T('当前状态'), esc(stateText)],
       [T('数据目录'), '<span class="sys-value mono">' + esc(meta.data_dir || '—') + '</span>'],
       [T('日志文件'), '<span class="sys-value mono">' + esc(meta.log_file || T('没有记录')) + '</span>'],
-      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.2')],
+      [T('程序版本'), 'DNS Shield v' + esc(meta.version || '1.3.4')],
       [T('自动更新'), updateGuideSummary(S.update || {})],
     ].map((row) => '<div class="sys-row"><span class="sys-label">' + row[0] + '</span><span class="sys-value">' + row[1] + '</span></div>').join('');
 

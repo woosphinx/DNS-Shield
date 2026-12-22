@@ -200,6 +200,60 @@ fn restore_snapshot_for_watchdog_with_backend(
 ) {
     let mut store = Store::load(data_dir);
     let st = store.state().clone();
+    let wait_label = if st.captive_fallback_kind.as_deref() == Some("proxy") {
+        "本地代理就绪"
+    } else {
+        "网络登录"
+    };
+    if st.captive_fallback {
+        // 主进程在“等待网络登录 / 等待本地代理就绪”的回退状态下异常退出：
+        // 系统 DNS 应继续保持自动获取（DHCP），并且保留本地转发配置，
+        // 等用户重新打开 DNS Shield 后，在条件恢复时自动重新接管。
+        match backend.reset_auto(st.snapshot.as_ref(), &st.touched_doh_servers) {
+            Ok(r) if r.ok => {
+                let mut store2 = Store::load(data_dir);
+                {
+                    let s = store2.state_mut();
+                    s.restarting = false;
+                    s.push_history(
+                        "captive",
+                        true,
+                        &format!(
+                            "异常退出期间保持自动 DNS（DHCP），等待{}后恢复本地 DNS 转发",
+                            wait_label
+                        ),
+                    );
+                }
+                let _ = store2.save();
+                let msg = format!(
+                    "检测到上次 DNS Shield 异常退出时正在等待{}，已让网卡 DNS 保持自动获取（DHCP）。重新打开 DNS Shield 后，条件恢复时会自动重新启用本地 DNS 转发。",
+                    wait_label
+                );
+                write_notice(data_dir, true, &msg);
+                logging::log_line(log_file, "WARN", "watchdog", &msg);
+                return;
+            }
+            Ok(r) => {
+                let detail = r.error.unwrap_or_else(|| "原因不明".into());
+                let msg = format!(
+                    "检测到上次 DNS Shield 异常退出时正在等待{}，但确认自动获取（DHCP）失败（{}）。请打开 DNS Shield 或在 Windows 网络设置里把 DNS 改回自动获取。",
+                    wait_label, detail
+                );
+                write_notice(data_dir, false, &msg);
+                logging::log_line(log_file, "ERROR", "watchdog", &msg);
+                return;
+            }
+            Err(e) => {
+                let msg = format!(
+                    "检测到上次 DNS Shield 异常退出时正在等待{}，但确认自动获取（DHCP）失败（{}）。请打开 DNS Shield 或在 Windows 网络设置里把 DNS 改回自动获取。",
+                    wait_label, e
+                );
+                write_notice(data_dir, false, &msg);
+                logging::log_line(log_file, "ERROR", "watchdog", &msg);
+                return;
+            }
+        }
+    }
     let snap = st.snapshot.clone();
     let mut servers = managed_servers_for(&st);
     if let Some(ip) = &st.managed_provider {
@@ -258,6 +312,10 @@ fn restore_snapshot_for_watchdog_with_backend(
             s.snapshot = None;
             s.applied_at = None;
             s.local_proxy = None;
+            s.captive_fallback = false;
+            s.captive_fallback_since = None;
+            s.captive_fallback_reason = None;
+            s.captive_fallback_kind = None;
             s.touched_doh_servers.clear();
             s.restarting = false;
             s.push_history(

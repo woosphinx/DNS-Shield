@@ -38,6 +38,14 @@ pub struct PersistentState {
     pub restarting: bool,
     /// 是否开启浏览器 WebRTC 防泄露（写入 Chromium 系浏览器的企业策略）。
     pub webrtc_guard: bool,
+    /// 当前网络疑似需要网页登录（Captive Portal）或暂时无法直连互联网时，
+    /// 临时把系统 DNS 交回 DHCP 自动获取，等网络恢复后再自动重新启用本地 DNS 转发。
+    /// 该状态保留 local_proxy 配置与原始快照，不等同于用户主动关闭保护。
+    pub captive_fallback: bool,
+    pub captive_fallback_since: Option<String>,
+    pub captive_fallback_reason: Option<String>,
+    /// 等待恢复的类型：`captive` 表示等待网络登录 / 互联网恢复，`proxy` 表示等待本地或透明代理就绪。
+    pub captive_fallback_kind: Option<String>,
 }
 
 impl Default for PersistentState {
@@ -61,6 +69,10 @@ impl Default for PersistentState {
             diagnose: None,
             restarting: false,
             webrtc_guard: false,
+            captive_fallback: false,
+            captive_fallback_since: None,
+            captive_fallback_reason: None,
+            captive_fallback_kind: None,
         }
     }
 }

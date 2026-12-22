@@ -1,4 +1,4 @@
-# DNS Shield v1.3.2 — Guía de uso
+# DNS Shield v1.3.4 — Guía de uso
 
 [简体中文](GUIDE.md) | [繁體中文（香港）](GUIDE.zh-TW.md) | [English](GUIDE.en.md) | [Français](GUIDE.fr.md) | **Español**
 
@@ -20,7 +20,7 @@ Esta guía sigue el orden de uso de la aplicación. Cada función explica dónde
 
 ### Pasos de inicio
 
-1. Descarga `DNSShield-v1.3.2-windows-x64.zip` desde GitHub Releases y descomprímelo.
+1. Descarga `DNSShield-v1.3.4-windows-x64.zip` desde GitHub Releases y descomprímelo.
 2. Comprueba que `DNSShield.exe` y `WebView2Loader.dll` estén en la **misma carpeta**; sin la DLL la aplicación no se abre.
 3. Haz clic derecho en `DNSShield.exe` y elige **Ejecutar como administrador**.
 4. Se abre la ventana principal. Cerrar la ventana solo cierra la interfaz; el núcleo en segundo plano sigue con el reenvío DNS local y la protección del DNS del sistema.
@@ -189,7 +189,7 @@ Usa esta página cuando quieras que los dominios nacionales usen DNS nacional y 
 4. Pulsa **Activar split inteligente** (o **Aplicar configuración de split** si ya está activo) y espera a que termine el progreso.
 5. Primero comprueba el ascendente nacional y el proxy, después apunta el DNS del sistema al reenvío local. Inicio mostrará **Split inteligente activado**.
 
-![Configuración del reenvío de DNS local](screenshots/13-local-dns-config.png)
+![Configuración del reenvío DNS local](screenshots/13-local-dns-config.png)
 
 ### 6.3 Detalles de ejecución y actualización de reglas
 

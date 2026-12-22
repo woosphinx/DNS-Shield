@@ -115,7 +115,7 @@ DNS Shield n'exige pas que l'utilisateur ordinaire déploie son propre service D
 
 ## Téléchargement et prise en main rapide
 
-Téléchargez la dernière version depuis [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest). La version stable actuelle est **v1.3.2**.
+Téléchargez la dernière version depuis [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases/latest). La version stable actuelle est **v1.3.4**.
 
 ### Configuration requise
 
@@ -200,8 +200,10 @@ Ce projet est publié sous [MIT License](LICENSE).
 
 | Version | Points clés |
 | --- | --- |
+| **v1.3.4** | Au démarrage ou lors d'un changement de réseau, vérifie d'abord que le proxy local ou transparent configuré est prêt avant de prendre le DNS en charge avec `127.0.0.1` ; tant que le proxy n'est pas prêt, garde le DHCP et affiche « En attente du proxy local », puis rétablit automatiquement le DNS fractionné dès qu'il est disponible ; le contrôle de santé DNS local exige désormais deux échecs consécutifs avant de reconstruire ; correction des scripts PowerShell dépassant la limite de longueur de ligne de commande qui empêchaient la réinitialisation automatique du DNS. |
+| **v1.3.3** | Détection automatique des portails captifs (hôtel / aéroport / Wi-Fi public), retour temporaire au DHCP avec affichage « En attente de connexion réseau », puis réactivation automatique de la redirection DNS locale après connexion ou rétablissement du réseau ; délai d'attente du cœur au démarrage automatique porté de 20 à 90 secondes pour éviter la fermeture prématurée de l'interface à l'ouverture de session. |
 | **v1.3.2** | Les animations permanentes de l'accueil ne sont jouées que pendant une opération ; le rendu et l'interrogation de l'interface sont suspendus lorsque la fenêtre est masquée ou réduite, puis actualisés immédiatement à la réouverture ; la redirection DNS d'arrière-plan n'est pas affectée ; documentation multilingue synchronisée. |
 | **v1.3.1** | La redirection DNS locale passe dans un cœur d'arrière-plan autonome : fermer la fenêtre ou quitter l'interface n'interrompt plus le DNS ; après une veille / hibernation, l'écoute locale est testée et reconstruite automatiquement ; après des échecs répétés, le mode Fail-Safe remet le DNS en automatique ; distinction claire entre fermer la fenêtre et quitter explicitement. |
 | **v1.3.0** | Test de fuites DNS refondu en « configuration locale + sortie DNS » ; protection DNS IPv6 et surveillance dynamique des cartes renforcées ; Fail Closed et récupération d'urgence ; protection optionnelle contre les fuites WebRTC du navigateur (désactivée par défaut) ; choix du DNS sur l'accueil et mode DNS unique ; les domaines inconnus privilégient l'étranger par défaut. |
 
-Pour les notes complètes, voir [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases). Les fichiers par version sont conservés dans le dépôt : [v1.3.2](RELEASE_NOTES_v1.3.2.md), [v1.3.1](RELEASE_NOTES_v1.3.1.md), [v1.3.0](RELEASE_NOTES_v1.3.0.md). Les prochaines évolutions fonctionnelles incrémenteront le numéro de version mineure.
+Pour les notes complètes, voir [GitHub Releases](https://github.com/woosphinx/DNS-Shield/releases). Les fichiers par version sont conservés dans le dépôt : [v1.3.4](RELEASE_NOTES_v1.3.4.md), [v1.3.3](RELEASE_NOTES_v1.3.3.md), [v1.3.2](RELEASE_NOTES_v1.3.2.md), [v1.3.1](RELEASE_NOTES_v1.3.1.md), [v1.3.0](RELEASE_NOTES_v1.3.0.md). Les prochaines évolutions fonctionnelles incrémenteront le numéro de version mineure.

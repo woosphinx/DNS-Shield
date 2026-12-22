@@ -385,8 +385,33 @@ pub(crate) fn base64_utf16le(s: &str) -> String {
 }
 
 /// 通过 -EncodedCommand 运行 PowerShell 脚本并返回 UTF-8 文本输出。
+/// 把 PowerShell 脚本写成带 BOM 的 UTF-8 临时文件，通过 `-File` 执行。
+/// 不把脚本编码进命令行：Windows CreateProcess 命令行上限约 32K 字符，
+/// reset_auto 等脚本包含完整 DoH 快照和签名后会超过上限，导致“文件名或扩展名太长 (os error 206)”。
+fn write_temp_ps1(script: &str) -> Result<std::path::PathBuf, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "dnsshield-ps-{}-{}-{}.ps1",
+        std::process::id(),
+        stamp,
+        seq
+    ));
+    let mut bytes = Vec::with_capacity(script.len() + 3);
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(script.as_bytes());
+    std::fs::write(&path, bytes)
+        .map_err(|e| format!("无法写入临时 PowerShell 脚本：{}", e))?;
+    Ok(path)
+}
+
 pub fn run_powershell(script: &str, timeout_secs: f64) -> Result<String, String> {
-    let encoded = base64_utf16le(script);
+    let path = write_temp_ps1(script)?;
     let mut cmd = Command::new(powershell_path());
     cmd.args([
         "-NoLogo",
@@ -396,10 +421,12 @@ pub fn run_powershell(script: &str, timeout_secs: f64) -> Result<String, String>
         "Bypass",
         "-OutputFormat",
         "Text",
-        "-EncodedCommand",
-        &encoded,
+        "-File",
     ]);
-    run_command_with_timeout(cmd, timeout_secs, "系统命令执行超时")
+    cmd.arg(&path);
+    let res = run_command_with_timeout(cmd, timeout_secs, "系统命令执行超时");
+    let _ = std::fs::remove_file(&path);
+    res
 }
 
 /// 和 run_powershell 一样，额外通过环境变量把参数传给脚本（避免在命令行里拼接路径）。
@@ -408,7 +435,7 @@ pub fn run_powershell_with_env(
     envs: &[(&str, String)],
     timeout_secs: f64,
 ) -> Result<String, String> {
-    let encoded = base64_utf16le(script);
+    let path = write_temp_ps1(script)?;
     let mut cmd = Command::new(powershell_path());
     for (k, v) in envs {
         cmd.env(k, v);
@@ -421,10 +448,12 @@ pub fn run_powershell_with_env(
         "Bypass",
         "-OutputFormat",
         "Text",
-        "-EncodedCommand",
-        &encoded,
+        "-File",
     ]);
-    run_command_with_timeout(cmd, timeout_secs, "系统命令执行超时")
+    cmd.arg(&path);
+    let res = run_command_with_timeout(cmd, timeout_secs, "系统命令执行超时");
+    let _ = std::fs::remove_file(&path);
+    res
 }
 
 /// 运行时探测：系统是否真的带有设置 DoH 的 PowerShell 命令。
@@ -1910,5 +1939,16 @@ mod global_doh_parse_tests {
             "unknown"
         );
         assert_eq!(parse_global_doh_text("无关输出"), "unknown");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn run_powershell_handles_script_larger_than_command_line_limit() {
+        // 回归测试：reset_auto 的完整脚本 + DoH 快照会超过 Windows 32K 命令行上限，
+        // 必须通过临时 .ps1 文件执行，而不是 -EncodedCommand 塞进命令行。
+        let filler = " ".repeat(40_000);
+        let script = format!("Write-Output 'LARGE_SCRIPT_OK'; #{}", filler);
+        let out = super::run_powershell(&script, 20.0).expect("large script should run");
+        assert!(out.contains("LARGE_SCRIPT_OK"));
     }
 }

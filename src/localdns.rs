@@ -686,7 +686,7 @@ impl LocalDnsService {
         let Some(addr) = addr else {
             return false;
         };
-        TcpStream::connect_timeout(&addr, Duration::from_millis(450)).is_ok()
+        TcpStream::connect_timeout(&addr, Duration::from_millis(900)).is_ok()
     }
 }
 
