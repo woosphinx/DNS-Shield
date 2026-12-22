@@ -1,0 +1,35 @@
+name: Cleanup v1.4.1 repo and docs
+on:
+  push:
+    paths:
+      - '.github/workflows/cleanup-v141.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download clean tree
+        run: curl -L --fail --retry 3 -o /tmp/update.zip "https://aka.doubaocdn.com/s/9fILyJdTD3"
+      - name: Apply clean tree and remove nested duplicates
+        run: |
+          mkdir -p /tmp/update
+          unzip -q -o /tmp/update.zip -d /tmp/update
+          rm -rf src/assets src/docs src/src src/web
+          rm -f src/.gitignore src/Cargo.toml src/Cargo.lock src/build.rs src/LICENSE src/README*.md src/RELEASE_NOTES*.md
+          cp -a /tmp/update/. .
+      - name: Commit and push
+        run: |
+          git config user.name "woosphinx"
+          git config user.email "mike25cn@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "docs: sync v1.4.1 multilingual READMEs and release notes; remove nested duplicate tree"
+            git push origin HEAD:main
+          fi
