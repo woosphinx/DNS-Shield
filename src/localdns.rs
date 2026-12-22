@@ -705,14 +705,16 @@ fn remember_and_ok(
     route: &'static str,
     start: Instant,
 ) -> Vec<u8> {
-    if let Some(ttl) = dns::min_answer_ttl(&resp) {
-        // TTL 太短没意义，太长又怕换了线路还拿着旧结果，夹在 5 秒到 10 分钟之间
-        let ttl = ttl.clamp(5, 600) as u64;
+    if let Some(ttl) = dns::min_answer_ttl(&resp).filter(|ttl| *ttl > 0) {
+        // 尊重短 TTL 和禁止缓存的应答，最长缓存 10 分钟
+        let ttl = ttl.min(600) as u64;
         let mut cache = shared.cache.lock();
         if cache.len() >= CACHE_MAX {
             cache.retain(|_, e| e.expires > start);
             if cache.len() >= CACHE_MAX {
-                cache.clear();
+                if let Some(key) = cache.iter().min_by_key(|(_, e)| e.expires).map(|(k, _)| k.clone()) {
+                    cache.remove(&key);
+                }
             }
         }
         cache.insert(
@@ -943,7 +945,7 @@ fn handle_query(shared: &Arc<Shared>, query: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let start = Instant::now();
-    let cache_key: Vec<u8> = query[2..].iter().map(|b| b.to_ascii_lowercase()).collect();
+    let cache_key: Vec<u8> = query[2..].to_vec();
     {
         let mut stats = shared.stats.lock();
         stats.queries += 1;
@@ -1000,7 +1002,8 @@ fn handle_query(shared: &Arc<Shared>, query: &[u8]) -> Option<Vec<u8>> {
     // 网络通畅优先于继续坚持原上游：原上游失败时尝试一次阿里 DoH 加密直连作为应急兜底。
     // 这里只发生在原上游明确失败之后，不会把正常请求预先发给国内上游；仍然绝不使用明文 DNS。
     let result = finalize_with_emergency(result, || {
-        if !allow_emergency_fallback(shared, provider, &route) {
+        if (mode == "split" && policy == UnknownPolicy::PrivacyFirst)
+            || !allow_emergency_fallback(shared, provider, &route) {
             return None;
         }
         if shared.stop.load(Ordering::Relaxed) {

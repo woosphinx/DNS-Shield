@@ -1458,3 +1458,47 @@ select.input option { background: #0e1a30; color: var(--text); }
   .advanced-key { flex: none; }
   .advanced-toggle small { white-space: normal; }
 }
+
+/* Keep the four main destinations stable even in the compact window. */
+#pageSubtitle, #updateBtn, .home-hero .eyebrow { display: none; }
+.quick-actions { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin: 4px 0 16px; }
+#page-home .quick-actions { margin: 18px 0; }
+#page-home .hero { min-height: 180px; }
+#page-home .advanced-body { margin-top: 12px; }
+.help-fold { grid-column:1/-1; }
+.help-fold summary { cursor:pointer; padding:16px 0; font-size:15px; font-weight:600; }
+.help-fold .guide-card { margin:10px 0; }
+#page-leak .home-webrtc-row { margin-bottom:16px; }
+@media (max-height:600px) { #page-home .hero { min-height:136px; } }
+#page-home .dns-power-text { display:none; }
+#page-home .home-status-grid { margin-top:16px; grid-template-columns: repeat(4, minmax(0,1fr)); }
+@media (max-width: 700px) { #page-home .home-status-grid {grid-template-columns: repeat(2, minmax(0,1fr));} }
+#page-home .hero-side { width: auto; }
+#page-home .dns-power-box { justify-content:center; }
+.side-status[hidden] {display:none!important}
+#page-home .home-hero { flex-flow: row wrap; gap: 16px; min-height: 0; }
+.home-mode-bar {
+  position: relative; flex: 0 0 100%; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px; padding-top: 14px; border-top: 1px solid var(--line);
+}
+.mode-options {
+  display: flex; padding: 3px; gap: 3px; border-radius: 12px;
+  background: rgba(2, 10, 25, .52); border: 1px solid var(--line);
+}
+.mode-options button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text-2);
+  padding: 8px 14px; border: 0; background: transparent; border-radius: 9px;
+}
+.mode-options .ico { width: 15px; height: 15px; }
+.mode-options button:hover:not(:disabled) { background: rgba(255,255,255,.07); }
+.mode-options button[aria-pressed="true"] { color: #79f4e5; background: rgba(62,224,208,.15); box-shadow: inset 0 0 0 1px rgba(62,224,208,.29); }
+.mode-options button:focus-visible { outline: 2px solid #79f4e5; }
+.home-mode-bar select { width: min(210px,100%); height: 36px; }
+@media (max-width: 760px) {
+  #page-home .hero-emblem { display: none; }
+  .mode-options { flex: 1 1 auto; }
+  .mode-options button { flex: 1; padding: 8px; }
+  .home-mode-bar select { flex: 1 1 145px; }
+}

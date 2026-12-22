@@ -9,6 +9,7 @@ mod app;
 mod automation_tests;
 mod autostart;
 mod captive;
+mod connectivity;
 mod client;
 mod core;
 mod diagnose;
@@ -34,7 +35,7 @@ mod webrtc_guard;
 use core::Core;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.3.4";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Default)]
 struct Args {
@@ -514,7 +515,10 @@ fn run_daemon(data_dir: std::path::PathBuf, log_file: String, args: Args) {
         let dir = data_dir_for_quit.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(250));
-            core.shutdown_cleanup();
+            if !core.shutdown_cleanup() {
+                core.log("DNS 恢复未确认，已取消退出。请重试恢复。");
+                return;
+            }
             client::remove_runtime(&dir);
             std::process::exit(0);
         });

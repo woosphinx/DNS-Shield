@@ -460,7 +460,8 @@ pub fn run_desktop(
             let mut last_spawn: Option<std::time::Instant> = None;
             loop {
                 if quitting.load(Ordering::Acquire) {
-                    break;
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    continue;
                 }
                 let mut state_ok = false;
                 if let Some(cand) = client::read_runtime(&data_dir) {
@@ -628,7 +629,9 @@ pub fn run_desktop(
                     }
                     "quit" => {
                         // 主动退出：请求后台核心清理并恢复系统 DNS，然后 UI 退出
-                        quitting.store(true, Ordering::Release);
+                        if quitting.swap(true, Ordering::AcqRel) { return; }
+                        let quitting = quitting.clone();
+                        let quit_dir = data_dir.clone();
                         let info = info_shared.lock().clone();
                         let log_file = log_file_for_loop.clone();
                         std::thread::spawn(move || {
@@ -644,8 +647,14 @@ pub fn run_desktop(
                                 "ui",
                                 &format!("退出请求：{:?}", res),
                             );
-                            std::thread::sleep(std::time::Duration::from_millis(1800));
-                            std::process::exit(0);
+                            for _ in 0..120 {
+                                std::thread::sleep(std::time::Duration::from_millis(250));
+                                if !crate::paths::runtime_file(&quit_dir).exists() {
+                                    std::process::exit(0);
+                                }
+                            }
+                            quitting.store(false, Ordering::Release);
+                            let _ = notify_tray("退出未确认", "请检查 DNS 恢复状态后重试。", NotifyLevel::Error);
                         });
                     }
                     "auto_best" => {

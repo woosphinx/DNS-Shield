@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "dnsshield"
-version = "1.3.4"
+version = "1.4.1"
 dependencies = [
  "crossbeam-channel",
  "getrandom",

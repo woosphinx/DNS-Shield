@@ -15,9 +15,21 @@ pub struct HistoryItem {
     pub text: String,
 }
 
+/// Last applied routes, independent of whether protection is currently enabled.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeRoutes {
+    pub split: bool,
+    pub single_id: Option<String>,
+    pub domestic_id: Option<String>,
+    pub foreign_id: Option<String>,
+    pub unknown_policy: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PersistentState {
+    pub home_routes: HomeRoutes,
     pub version: String,
     pub managed: bool,
     pub managed_provider: Option<String>,
@@ -51,6 +63,7 @@ pub struct PersistentState {
 impl Default for PersistentState {
     fn default() -> Self {
         Self {
+            home_routes: HomeRoutes::default(),
             version: crate::VERSION.to_string(),
             managed: false,
             managed_provider: None,
@@ -78,6 +91,20 @@ impl Default for PersistentState {
 }
 
 impl PersistentState {
+    pub fn remember_route(&mut self) {
+        if !self.managed { return; }
+        let home = &mut self.home_routes;
+        let local = self.local_proxy.as_ref().filter(|p| p["enabled"] == true);
+        home.split = local.is_some_and(|p| p["mode"] == "split");
+        if let Some(p) = local.filter(|_| home.split) {
+            home.foreign_id = p["provider_id"].as_str().map(String::from);
+            home.domestic_id = p["domestic_provider_id"].as_str().map(String::from);
+            home.unknown_policy = p["unknown_policy"].as_str().map(String::from);
+        } else {
+            home.single_id = self.managed_provider.clone();
+        }
+    }
+
     pub fn push_history(&mut self, kind: &str, ok: bool, text: &str) {
         self.history.push(HistoryItem {
             time: now_iso(),
@@ -104,6 +131,7 @@ impl Store {
         let state = match std::fs::read_to_string(&path) {
             Ok(text) => match serde_json::from_str::<PersistentState>(&text) {
                 Ok(mut s) => {
+                    s.remember_route();
                     if s.version.is_empty() {
                         s.version = crate::VERSION.to_string();
                     }

@@ -2,6 +2,8 @@
 //! 代理配置 / 本地 DNS 代理模式 / 网络诊断。
 #![allow(dead_code)]
 
+mod portal;
+mod network;
 use crate::autostart;
 use crate::diagnose::{self, DiagnoseContext};
 use crate::leakcheck::{self, LeakContext};
@@ -40,14 +42,6 @@ struct Inner {
     live_error: Option<String>,
     runtime: Value,
     revision: u64,
-}
-
-struct CaptiveWatch {
-    fail_streak: u32,
-    last_probe_ok: Option<bool>,
-    last_checked_at: Option<String>,
-    last_event: Option<String>,
-    last_probe_at: Option<Instant>,
 }
 
 struct LocalSlot {
@@ -98,7 +92,7 @@ pub struct Core {
     network_monitor: Mutex<Value>,
     /// 强制门户 / 无互联网探测（等待网络登录时自动改用 DHCP）；
     /// fail_streak 用于避免正常网络瞬断造成误判。
-    captive_watch: Mutex<CaptiveWatch>,
+    link: Mutex<portal::Link>,
     /// 上次异常退出后由看门狗恢复 DNS 的提示；启动时读取一次并显示给用户。
     startup_notice: Mutex<Option<String>>,
 }
@@ -147,7 +141,7 @@ fn local_wait_kind(kind: Option<&str>) -> &'static str {
 
 fn local_wait_message(kind: &str) -> String {
     if kind == "proxy" {
-        "本地代理还没准备好，已临时把网卡 DNS 改回自动获取（DHCP）。等本地代理启动并能正常访问加密上游后，会自动重新启用本地 DNS 转发。".into()
+        "代理暂不可用，恢复后会自动重新启用分流。".into()
     } else {
         "当前网络需要登录或暂时无法直接上网，已临时把网卡 DNS 改回自动获取（DHCP）。登录酒店 / 公共 Wi-Fi 或网络恢复后，会自动重新启用本地 DNS 转发。".into()
     }
@@ -887,6 +881,7 @@ fn build_public_state(
         "proxy_egress": runtime.get("proxy_egress").cloned().unwrap_or(Value::Null),
         "startup_notice": runtime.get("startup_notice").cloned().unwrap_or(Value::Null),
         "local_proxy": local_json,
+        "home_routes": state.home_routes,
         "rules": crate::rules::status(),
         "autostart": autostart_json,
         "webrtc_guard": crate::webrtc_guard::public_json(state.webrtc_guard),
@@ -1096,13 +1091,7 @@ impl Core {
                 "last_full_check_at": Value::Null,
             })),
             startup_notice: Mutex::new(startup_notice),
-            captive_watch: Mutex::new(CaptiveWatch {
-                fail_streak: 0,
-                last_probe_ok: None,
-                last_checked_at: None,
-                last_event: None,
-                last_probe_at: None,
-            }),
+            link: Mutex::default(),
         });
         // 上次退出前开着 WebRTC 防泄露时，启动后重新写一遍策略：
         // 既能修复旧版本写错的 Edge 策略值，也能防止策略被其他软件清理后界面却仍显示已开启。
@@ -1358,689 +1347,6 @@ impl Core {
                     route_unverified_status("direct", "加密上游不可用", &reason)
                 }
             }
-        }
-    }
-
-    /// 本地 DNS 转发接管系统 DNS 前，确认配置的本地代理 / 透明代理已经可用。
-    /// Direct 直连模式不需要等代理；Local 会实际通过代理做一次 DoH 探测，
-    /// 避免开机时 Clash Verge 等代理尚未启动就把网卡 DNS 指到 127.0.0.1 导致网页打不开。
-    fn local_proxy_takeover_ready(
-        &self,
-        provider: &'static Provider,
-        route: &ProxyRoute,
-        timeout: f64,
-    ) -> Result<(), String> {
-        if matches!(route, ProxyRoute::Direct) {
-            return Ok(());
-        }
-        let status = self.verify_local_route_now(provider, timeout, route.clone());
-        let verified = status
-            .get("verified")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if verified {
-            // 这次探测刚验证了代理路径可用，直接同步到代理出口状态缓存。
-            // 这样自动恢复本地 DNS 后立刻显示“已保护”，不会先短暂显示“保护失效”
-            // 再等后台监控线程下一轮探测才恢复。
-            {
-                let mut cur = self.transparent_egress.lock();
-                if *cur != status {
-                    *cur = status;
-                }
-            }
-            Ok(())
-        } else {
-            Err(status
-                .get("reason")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("本地代理尚未启动或还连不上加密上游")
-                .to_string())
-        }
-    }
-
-    /// 后台定时调用：检查透明代理 / 本地代理 / 直连上游的实际可用性，并更新保护状态。
-    fn captive_fallback_active(&self) -> bool {
-        let inner = self.inner.lock();
-        let st = inner.store.state();
-        let local_enabled = st
-            .local_proxy
-            .as_ref()
-            .and_then(|v| v.get("enabled"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        local_enabled && st.captive_fallback
-    }
-
-    fn note_captive_probe(&self, online: bool, event: &str) {
-        let mut w = self.captive_watch.lock();
-        w.last_probe_ok = Some(online);
-        w.last_checked_at = Some(now_iso());
-        w.last_event = Some(event.to_string());
-        w.last_probe_at = Some(Instant::now());
-        if online {
-            w.fail_streak = 0;
-        }
-    }
-
-    /// 临时把系统 DNS 从 127.0.0.1 交回 DHCP 自动获取，保留本地转发配置与快照。
-    /// `kind="captive"` 用于酒店 / 公共 Wi-Fi 登录页或断网；`kind="proxy"` 用于网络正常
-    /// 但本地代理 / 透明代理还没启动好。两者都会在条件恢复后自动重新接管 DNS。
-    /// 调用方必须持有 op_lock（启动阶段除外），且不在紧急恢复中。
-    fn engage_captive_fallback_locked(
-        &self,
-        kind: &str,
-        reason: &str,
-        epoch: u64,
-    ) -> Result<(), String> {
-        if self.simulated {
-            return Ok(());
-        }
-        let kind = local_wait_kind(Some(kind));
-        let (enabled, already, old_kind, old_reason, snapshot, touched) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (
-                enabled,
-                st.captive_fallback,
-                st.captive_fallback_kind.clone(),
-                st.captive_fallback_reason.clone(),
-                st.snapshot.clone(),
-                st.touched_doh_servers.clone(),
-            )
-        };
-        if !enabled {
-            return Ok(());
-        }
-        if already {
-            // 已经处于等待状态时，如果网卡还残留 127.0.0.1，再按 DHCP 清一次。
-            let need_reset = {
-                let inner = self.inner.lock();
-                managed_adapters_point_local(&inner.live)
-            };
-            if need_reset {
-                let res = {
-                    let write = self
-                        .write_guard(epoch)
-                        .ok_or_else(|| "操作已被其他恢复动作中断".to_string())?;
-                    let r = self.backend.reset_auto(snapshot.as_ref(), &touched);
-                    drop(write);
-                    r
-                };
-                match res {
-                    Ok(r) if r.ok => {}
-                    Ok(r) => {
-                        return Err(friendly_error(
-                            r.error.as_deref().unwrap_or("原因不明"),
-                        ))
-                    }
-                    Err(e) => return Err(friendly_error(&e)),
-                }
-                self.stop_local_service_only();
-            }
-            let reason_missing = old_reason
-                .as_deref()
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true);
-            // 只在等待类型真正变化（网络登录 -> 本地代理）或缺少说明时记录一次，
-            // 同一种等待的探测失败细节变化不重复刷日志和历史。
-            let changed = old_kind.as_deref() != Some(kind) || reason_missing;
-            if changed {
-                let history_text = if kind == "proxy" {
-                    format!(
-                        "本地代理尚未就绪（{}），已临时改用自动 DNS（DHCP），等待本地代理可用后自动重新启用本地 DNS 转发",
-                        reason
-                    )
-                } else {
-                    format!(
-                        "检测到需要登录的网络或暂时无法直连互联网（{}），已临时改用自动 DNS（DHCP），等待网络恢复后自动重新启用本地 DNS 转发",
-                        reason
-                    )
-                };
-                {
-                    let mut inner = self.inner.lock();
-                    let st = inner.store.state_mut();
-                    st.captive_fallback = true;
-                    st.captive_fallback_kind = Some(kind.to_string());
-                    st.captive_fallback_reason = Some(reason.to_string());
-                    if st.captive_fallback_since.is_none() {
-                        st.captive_fallback_since = Some(now_iso());
-                    }
-                    st.push_history("captive", true, &history_text);
-                    Self::bump(&mut inner);
-                    let _ = inner.store.save();
-                }
-                self.log(&history_text);
-            }
-            return Ok(());
-        }
-        let res = {
-            let write = self
-                .write_guard(epoch)
-                .ok_or_else(|| "操作已被其他恢复动作中断".to_string())?;
-            let r = self.backend.reset_auto(snapshot.as_ref(), &touched);
-            drop(write);
-            r
-        };
-        match res {
-            Ok(r) if r.ok => {}
-            Ok(r) => {
-                return Err(friendly_error(
-                    r.error.as_deref().unwrap_or("原因不明"),
-                ))
-            }
-            Err(e) => return Err(friendly_error(&e)),
-        }
-        // 网卡 DNS 已经改回自动获取，本机 53 端口不再需要为系统解析服务；停掉监听线程，
-        // 避免在等待期间白占资源，同时让状态明确显示为“等待网络登录 / 等待代理就绪”。
-        self.stop_local_service_only();
-        let since = now_iso();
-        let history_text = if kind == "proxy" {
-            format!(
-                "本地代理尚未就绪（{}），已临时改用自动 DNS（DHCP），等待本地代理可用后自动重新启用本地 DNS 转发",
-                reason
-            )
-        } else {
-            format!(
-                "检测到需要登录的网络或暂时无法直连互联网（{}），已临时改用自动 DNS（DHCP），等待网络恢复后自动重新启用本地 DNS 转发",
-                reason
-            )
-        };
-        {
-            let mut inner = self.inner.lock();
-            let st = inner.store.state_mut();
-            st.captive_fallback = true;
-            st.captive_fallback_kind = Some(kind.to_string());
-            st.captive_fallback_since = Some(since);
-            st.captive_fallback_reason = Some(reason.to_string());
-            st.push_history("captive", true, &history_text);
-            Self::bump(&mut inner);
-            let _ = inner.store.save();
-        }
-        self.log(&history_text);
-        Ok(())
-    }
-
-    /// 网络恢复后重新启动本地 DNS 转发并把系统 DNS 指回 127.0.0.1。
-    /// 调用方必须持有 op_lock，且不在紧急恢复中。返回 true 表示已成功恢复。
-    fn recover_captive_fallback_locked(&self, epoch: u64) -> bool {
-        if self.simulated {
-            return true;
-        }
-        if !self.captive_fallback_active() {
-            return true;
-        }
-        if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
-            return false;
-        }
-        self.try_restore_local_from_state_with_options(true, true);
-        let (cleared, wait_kind) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            (
-                !st.captive_fallback,
-                st.captive_fallback_kind
-                    .as_deref()
-                    .map(|s| s.to_string()),
-            )
-        };
-        if !cleared {
-            // 仍在等待（通常是从等待网络登录切换成等待本地代理就绪，或代理仍未起来）。
-            // 切换原因时 engage 已经记录过日志，这里不再每 5 秒重复刷日志。
-            self.stop_local_service_only();
-            if local_wait_kind(wait_kind.as_deref()) != "proxy" {
-                self.log("网络已经恢复，但重新启用本地 DNS 转发失败，继续保持自动 DNS（DHCP）等待下次重试");
-            }
-        }
-        cleared
-    }
-
-    /// 后台监测：正常本地转发期间定期确认是否还能直连互联网；一旦发现酒店 / 公共 Wi-Fi
-    /// 登录页或断网，自动临时改用 DHCP；等待登录期间则定期探测，网络恢复后自动重新接管 DNS。
-    fn check_captive_fallback(&self) {
-        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
-            return;
-        }
-        let (local_enabled, was_captive, has_uplink) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (
-                enabled,
-                st.captive_fallback,
-                live_has_manageable_uplink(&inner.live),
-            )
-        };
-        if !local_enabled {
-            self.captive_watch.lock().fail_streak = 0;
-            return;
-        }
-        if !has_uplink {
-            let mut w = self.captive_watch.lock();
-            w.fail_streak = 0;
-            w.last_event = Some("no_uplink".into());
-            return;
-        }
-        {
-            // 正常联网时每 12 秒左右确认一次即可；等待登录或刚失败过时每 6 秒重试，
-            // 既保证登录后尽快恢复本地 DNS，也避免后台频繁握手占用资源。
-            let mut w = self.captive_watch.lock();
-            let interval = if was_captive || w.fail_streak > 0 {
-                Duration::from_secs(5)
-            } else {
-                Duration::from_secs(12)
-            };
-            if let Some(last) = w.last_probe_at {
-                if last.elapsed() < interval {
-                    return;
-                }
-            }
-            w.last_probe_at = Some(Instant::now());
-        }
-        // 探测直接按 IP 做 TLS 握手，不读取系统 DNS、不走代理，也不会被酒店登录页伪造证书骗过。
-        let online = crate::captive::direct_internet_available();
-        let (still_enabled, still_captive, still_uplink) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (
-                enabled,
-                st.captive_fallback,
-                live_has_manageable_uplink(&inner.live),
-            )
-        };
-        if !still_enabled {
-            self.captive_watch.lock().fail_streak = 0;
-            return;
-        }
-        if !still_uplink {
-            let mut w = self.captive_watch.lock();
-            w.fail_streak = 0;
-            w.last_event = Some("no_uplink".into());
-            return;
-        }
-        if online {
-            self.note_captive_probe(true, if still_captive { "recovered" } else { "online" });
-        } else if !still_captive {
-            let mut w = self.captive_watch.lock();
-            w.fail_streak = w.fail_streak.saturating_add(1);
-            w.last_probe_ok = Some(false);
-            w.last_checked_at = Some(now_iso());
-            w.last_event = Some("probe_failed".into());
-        } else {
-            let mut w = self.captive_watch.lock();
-            w.last_probe_ok = Some(false);
-            w.last_checked_at = Some(now_iso());
-            w.last_event = Some("waiting_login".into());
-        }
-
-        if still_captive {
-            if !online {
-                return;
-            }
-            let Some(_guard) = self.op_lock.try_lock() else {
-                return;
-            };
-            let epoch = self.emergency_epoch.load(Ordering::Acquire);
-            if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
-                return;
-            }
-            if !self.captive_fallback_active() {
-                return;
-            }
-            if self.recover_captive_fallback_locked(epoch) {
-                self.update_network_monitor_state(
-                    None,
-                    "等待条件已恢复，已自动重新启用本地 DNS 转发",
-                );
-                let _ = self.refresh_locked(true);
-                self.notify();
-            }
-            return;
-        }
-
-        if online {
-            return;
-        }
-        let streak = self.captive_watch.lock().fail_streak;
-        if streak < 2 {
-            return;
-        }
-        let Some(_guard) = self.op_lock.try_lock() else {
-            return;
-        };
-        let epoch = self.emergency_epoch.load(Ordering::Acquire);
-        if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
-            return;
-        }
-        let (still_enabled, still_captive, still_uplink) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (
-                enabled,
-                st.captive_fallback,
-                live_has_manageable_uplink(&inner.live),
-            )
-        };
-        if !still_enabled || still_captive || !still_uplink {
-            return;
-        }
-        match self.engage_captive_fallback_locked(
-            "captive",
-            "后台检测到当前网络需要登录或暂时无法直连互联网",
-            epoch,
-        ) {
-            Ok(()) => {
-                self.update_network_monitor_state(
-                    None,
-                    "检测到需要登录的网络或暂时无法上网，已临时改用自动 DNS（DHCP）",
-                );
-                let _ = self.refresh_locked(true);
-                self.notify();
-            }
-            Err(e) => {
-                self.log(&format!("自动回退到自动 DNS 失败：{}", e));
-            }
-        }
-    }
-
-    fn monitor_transparent_egress(&self) {
-        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
-            return;
-        }
-        {
-            let inner = self.inner.lock();
-            if inner.store.state().captive_fallback {
-                return;
-            }
-        }
-        let (is_transparent, local_active, route) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let local_enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (st.proxy.is_transparent(), local_enabled, st.proxy.route())
-        };
-        let local_active = local_active || {
-            let slot = self.local.lock();
-            slot.service.is_some() || slot.sim_running.is_some()
-        };
-        let status = if is_transparent {
-            let provider = self.transparent_target_provider();
-            self.verify_transparent_now(provider, 2.5).1
-        } else if local_active {
-            let provider = self.transparent_target_provider();
-            self.verify_local_route_now(provider, 2.2, route)
-        } else {
-            proxy::not_applicable_status()
-        };
-        let changed = {
-            let mut cur = self.transparent_egress.lock();
-            let changed = *cur != status;
-            if changed {
-                *cur = status;
-            }
-            changed
-        };
-        if changed {
-            let _ = self.refresh_locked(false);
-            self.notify();
-        }
-    }
-
-    /// 本地 DNS 监听连续自动重建的最大尝试次数；超过后按 Fail-Safe 恢复自动 DNS，避免 127.0.0.1 长期黑洞。
-    const MAX_LOCAL_AUTO_RESTART_ATTEMPTS: u32 = 3;
-
-    fn local_service_healthy(&self) -> bool {
-        if self.simulated {
-            return self.local.lock().sim_running.is_some();
-        }
-        let healthy = {
-            let slot = self.local.lock();
-            match slot.service.as_ref() {
-                Some(s) => s.is_running() && s.probe_ipv4_tcp(),
-                None => false,
-            }
-        };
-        healthy
-    }
-
-    /// 自动重建本地 DNS 转发（调用方必须已持有 op_lock，且不在紧急恢复中）。
-    /// 返回 true 表示重建后探活成功；连续失败达到上限时返回 false，由调用方执行 Fail-Safe。
-    fn auto_restart_local_service_locked(&self, reason: &str) -> bool {
-        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
-            return false;
-        }
-        let enabled = {
-            let inner = self.inner.lock();
-            inner
-                .store
-                .state()
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        };
-        if !enabled {
-            return false;
-        }
-        if self.local_service_healthy() {
-            let mut slot = self.local.lock();
-            slot.auto_restart_attempts = 0;
-            slot.last_auto_restart = None;
-            slot.health_probe_failures = 0;
-            return true;
-        }
-        // 不管旧服务是线程退出还是仅 TCP 探活失败，都先摘下来再重建，避免覆盖赋值时持锁 stop。
-        let old = {
-            let mut slot = self.local.lock();
-            slot.service.take()
-        };
-        if let Some(s) = old {
-            s.stop();
-        }
-        let (attempts, should_wait) = {
-            let slot = self.local.lock();
-            let attempts = slot.auto_restart_attempts;
-            let should_wait = slot
-                .last_auto_restart
-                .map(|t| t.elapsed() < Duration::from_secs(2 * attempts as u64))
-                .unwrap_or(false);
-            (attempts, should_wait)
-        };
-        if attempts >= Self::MAX_LOCAL_AUTO_RESTART_ATTEMPTS || should_wait {
-            return false;
-        }
-        {
-            let mut slot = self.local.lock();
-            slot.auto_restart_attempts = attempts + 1;
-            slot.last_auto_restart = Some(std::time::Instant::now());
-            slot.runtime_fault = Some("本地 DNS 转发服务异常退出，正在自动重建".into());
-        }
-        self.log(&format!(
-            "{}：正在自动重建本地 DNS 转发（第 {} 次尝试）",
-            reason,
-            attempts + 1
-        ));
-        self.try_restore_local_from_state_with_mode(true);
-        let healthy = self.local_service_healthy();
-        if healthy {
-            self.log("本地 DNS 转发已自动重建并恢复监听");
-        } else {
-            let err = {
-                let slot = self.local.lock();
-                slot.restart_error
-                    .clone()
-                    .or_else(|| slot.runtime_fault.clone())
-                    .unwrap_or_else(|| "未知原因".into())
-            };
-            self.log(&format!(
-                "本地 DNS 自动重建第 {} 次失败：{}",
-                attempts + 1,
-                err
-            ));
-        }
-        healthy
-    }
-
-    /// 检测本地 DNS 服务的监听线程是否异常退出；异常退出时尝试自动重建，
-    /// 连续失败则按 Fail-Safe 改回自动 DNS，避免系统 DNS 一直指向已停止的 127.0.0.1。
-    fn check_local_service_health(&self) {
-        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
-            return;
-        }
-        if self.captive_fallback_active() {
-            // 等待网络登录期间本地转发本来就被主动停止，不能当成故障反复重建或触发 Fail-Safe。
-            return;
-        }
-        let mut probe_only_failure = false;
-        let dead = {
-            let mut slot = self.local.lock();
-            let mut dead = false;
-            if let Some(s) = slot.service.as_ref() {
-                if !s.is_running() {
-                    dead = true;
-                    slot.runtime_fault = Some("本地 DNS 转发服务异常退出：监听线程已停止".into());
-                } else if !s.probe_ipv4_tcp() {
-                    // 开机 / 唤醒时系统可能短暂繁忙，单次 loopback TCP 探活超时不能直接判定
-                    // 服务死亡；连续两次失败才重建，避免把健康的本地 DNS 转发误杀。
-                    slot.health_probe_failures = slot.health_probe_failures.saturating_add(1);
-                    if slot.health_probe_failures >= 2 {
-                        dead = true;
-                        slot.runtime_fault = Some(
-                            "本地 DNS 转发服务异常退出：本机 TCP 53 连续两次探活失败".into(),
-                        );
-                    } else {
-                        probe_only_failure = true;
-                    }
-                } else {
-                    slot.health_probe_failures = 0;
-                }
-            }
-            if dead {
-                slot.health_probe_failures = 0;
-                slot.service = None;
-            }
-            dead
-        };
-        if probe_only_failure {
-            return;
-        }
-        let alive = self.local_service_healthy();
-        {
-            let mut nm = self.network_monitor.lock();
-            nm["local_service_alive"] = Value::Bool(alive);
-        }
-        if !dead {
-            return;
-        }
-        self.log("检测到本地 DNS 转发服务异常退出，准备自动重建（不会改用明文 DNS）");
-        let mut need_fail_safe = false;
-        {
-            let Some(_guard) = self.op_lock.try_lock() else {
-                let _ = self.refresh_locked(false);
-                self.notify();
-                return;
-            };
-            let epoch = self.emergency_epoch.load(Ordering::Acquire);
-            if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
-                let _ = self.refresh_locked(false);
-                self.notify();
-                return;
-            }
-            let healthy = self.auto_restart_local_service_locked("系统健康检查发现本地 DNS 停止");
-            if !healthy {
-                let attempts = self.local.lock().auto_restart_attempts;
-                if attempts >= Self::MAX_LOCAL_AUTO_RESTART_ATTEMPTS {
-                    need_fail_safe = true;
-                }
-            }
-        }
-        let _ = self.refresh_locked(false);
-        self.notify();
-        if need_fail_safe {
-            self.log(
-                "本地 DNS 转发连续自动重建失败，为避免系统 DNS 一直指向 127.0.0.1，现在按 Fail-Safe 改回自动获取（DHCP）",
-            );
-            let _ = self.reset_auto();
-        }
-    }
-
-    /// 系统级 DoH 模式：定期重新读取 Windows 实际 DoH 配置，核验 AllowFallbackToUdp、全局模式和网卡 DNS。
-    /// 发现配置被外部改动（例如被改成允许回退明文）时立即更新保护状态并通知界面。
-    fn monitor_native_protection(&self) {
-        if self.simulated || self.emergency_active.load(Ordering::Acquire) {
-            return;
-        }
-        let (managed, local_active) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let local_enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (st.managed, local_enabled)
-        };
-        if !managed || local_active {
-            return;
-        }
-        let before = {
-            let inner = self.inner.lock();
-            json!({
-                "protection_status": inner.runtime.get("protection_status").cloned().unwrap_or(Value::Null),
-                "leak_protected": inner.runtime.get("leak_protected").cloned().unwrap_or(Value::Null),
-                "encrypted": inner.runtime.get("encrypted").cloned().unwrap_or(Value::Null),
-                "fallback_disabled": inner.runtime.get("fallback_disabled").cloned().unwrap_or(Value::Null),
-                "doh_ok": inner.runtime.get("doh_ok").cloned().unwrap_or(Value::Null),
-                "doh_mode": inner.runtime.get("doh_mode").cloned().unwrap_or(Value::Null),
-                "warnings": inner.runtime.get("warnings").cloned().unwrap_or(Value::Null),
-            })
-        };
-        let after = self.refresh_locked(false);
-        let after_sig = json!({
-            "protection_status": after.get("protection_status").cloned().unwrap_or(Value::Null),
-            "leak_protected": after.get("leak_protected").cloned().unwrap_or(Value::Null),
-            "encrypted": after.get("encrypted").cloned().unwrap_or(Value::Null),
-            "fallback_disabled": after.get("fallback_disabled").cloned().unwrap_or(Value::Null),
-            "doh_ok": after.get("doh_ok").cloned().unwrap_or(Value::Null),
-            "doh_mode": after.get("doh_mode").cloned().unwrap_or(Value::Null),
-            "warnings": after.get("warnings").cloned().unwrap_or(Value::Null),
-        });
-        {
-            let mut nm = self.network_monitor.lock();
-            nm["last_full_check_at"] = Value::String(now_iso());
-        }
-        if before != after_sig {
-            self.notify();
         }
     }
 
@@ -2386,386 +1692,6 @@ impl Core {
 
     // ---------------------------------------------------------------- 网络适配器动态监控
 
-    fn current_network_fingerprint(&self) -> Option<String> {
-        if self.simulated {
-            return None;
-        }
-        crate::system_backend::network_fingerprint().ok()
-    }
-
-    fn update_network_monitor_state(&self, event: Option<&str>, result: &str) {
-        let mut nm = self.network_monitor.lock();
-        nm["active"] = Value::Bool(true);
-        nm["last_checked_at"] = Value::String(now_iso());
-        nm["last_result"] = Value::String(result.to_string());
-        if let Some(ev) = event {
-            nm["last_event"] = Value::String(ev.to_string());
-            let n = nm.get("last_changes").and_then(|v| v.as_u64()).unwrap_or(0);
-            nm["last_changes"] = json!(n + 1);
-        }
-    }
-
-    /// 后台监控循环：每 2 秒取一次轻量网络指纹（原生 API，不启动 PowerShell）。
-    /// 指纹变化时分类原因并触发重新检查；系统休眠恢复（墙上时钟跳变远大于单调时钟）时强制重检。
-    fn network_monitor_loop(self: Arc<Self>) {
-        self.update_network_monitor_state(None, "网络适配器监控已启动");
-        // 服务启动/重启后立即做一次完整重新检查（只刷新状态与警告，不主动改动系统网络）。
-        let _ = self.handle_network_event("DNS Shield 服务启动/重启，重新检查网络适配器", false);
-        let mut last_fp = self.current_network_fingerprint();
-        let mut last_wall = SystemTime::now();
-        let mut last_tick = Instant::now();
-        loop {
-            std::thread::sleep(Duration::from_secs(2));
-            let now_wall = SystemTime::now();
-            let now_tick = Instant::now();
-            let wall_gap = now_wall.duration_since(last_wall).unwrap_or_default();
-            let tick_gap = now_tick.duration_since(last_tick);
-            // 正常轮询间隔是 2 秒。Windows 休眠/睡眠时：
-            // - 如果 Instant 包含睡眠时间，tick_gap 会异常增大；
-            // - 如果 Instant 暂停计数，wall_gap 会明显大于 tick_gap。
-            // 两种情况下都触发一次完整重检。
-            let resumed = gap_indicates_resume(tick_gap, wall_gap);
-            last_wall = now_wall;
-            last_tick = now_tick;
-
-            if resumed {
-                self.log("检测到系统从休眠/睡眠恢复，重新检查网络适配器");
-                if self.handle_network_event("系统从休眠/睡眠恢复，重新检查网络适配器", true)
-                {
-                    last_fp = self.current_network_fingerprint();
-                }
-                continue;
-            }
-            if self.simulated {
-                continue;
-            }
-            let fp = self.current_network_fingerprint();
-            let changed = match (&last_fp, &fp) {
-                (Some(a), Some(b)) => a != b,
-                _ => false,
-            };
-            if !changed {
-                if fp.is_some() {
-                    last_fp = fp;
-                }
-                continue;
-            }
-            // 用完整快照对比上一次已知状态，生成具体原因（新网卡 / DNS 变化 / 切换 / VPN 等）。
-            let reason = match self.backend.read_system() {
-                Ok(cur) => {
-                    let prev = self.inner.lock().live.clone();
-                    describe_network_diff(&prev, &cur)
-                }
-                Err(_) => "网络配置发生变化".to_string(),
-            };
-            if self.handle_network_event(&reason, true) {
-                last_fp = self.current_network_fingerprint();
-            }
-        }
-    }
-
-    /// 处理一次网络变化/恢复事件。返回 false 表示另一个操作正在占用 op_lock，稍后重试。
-    fn handle_network_event(&self, reason: &str, auto_apply: bool) -> bool {
-        if self.emergency_active.load(Ordering::Acquire) {
-            return false;
-        }
-        let Some(_guard) = self.op_lock.try_lock() else {
-            return false;
-        };
-        let epoch = self.emergency_epoch.load(Ordering::Acquire);
-        if self.superseded(epoch) || self.emergency_active.load(Ordering::Acquire) {
-            return false;
-        }
-        self.log(&format!("网络适配器变化：{}", reason));
-        crate::proxy::invalidate_transparent_snapshot();
-        if self.simulated {
-            let _ = self.refresh_locked(false);
-            self.update_network_monitor_state(Some(reason), "已重新检查（演示模式）");
-            self.notify();
-            return true;
-        }
-        let (managed, local_enabled, provider_id, mut snapshot, touched, captive_fallback, wait_kind_raw) = {
-            let inner = self.inner.lock();
-            let st = inner.store.state();
-            let local_enabled = st
-                .local_proxy
-                .as_ref()
-                .and_then(|v| v.get("enabled"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            (
-                st.managed,
-                local_enabled,
-                st.managed_provider.clone(),
-                st.snapshot.clone(),
-                st.touched_doh_servers.clone(),
-                st.captive_fallback,
-                st.captive_fallback_kind.clone(),
-            )
-        };
-        let wait_kind = local_wait_kind(wait_kind_raw.as_deref());
-        let live_before = self.backend.read_system().ok();
-        if local_enabled
-            && !captive_fallback
-            && !self.simulated
-            && !self.local_service_healthy()
-        {
-            // 休眠/休眠恢复后监听可能已经失效：先自动重建，再把网卡 DNS 同步回本地转发。
-            // 等待网络登录期间服务是主动停掉的，不在此自动重建。
-            self.auto_restart_local_service_locked(reason);
-        }
-        let _ = &live_before;
-        let mut result_text = "已重新检查网络适配器".to_string();
-        let mut snapshot_changed = false;
-
-        if auto_apply && (managed || local_enabled) {
-            if let Some(live) = live_before.as_ref() {
-                if let Some(snap) = snapshot.as_mut() {
-                    snapshot_changed = append_new_adapters_to_snapshot(snap, live);
-                }
-                if local_enabled {
-                    let local_info = self.local_runtime_info();
-                    if captive_fallback {
-                        // 已经处于“等待网络登录 / 等待本地代理就绪”的回退状态：不再把 DNS 指回 127.0.0.1。
-                        // 如果某张网卡还残留 127.0.0.1，重新按 DHCP 自动获取清掉。
-                        let waiting_label = if wait_kind == "proxy" {
-                            "等待本地代理就绪"
-                        } else {
-                            "等待网络登录"
-                        };
-                        if managed_adapters_point_local(live) {
-                            let res = {
-                                let Some(_wg) = self.write_guard(epoch) else {
-                                    return false;
-                                };
-                                self.backend.reset_auto(snapshot.as_ref(), &touched)
-                            };
-                            if !matches!(&res, Ok(r) if r.ok) {
-                                let why = match res {
-                                    Ok(r) => r.error.unwrap_or_else(|| "原因不明".into()),
-                                    Err(e) => e,
-                                };
-                                result_text = format!(
-                                    "{}期间修正网卡 DNS 失败：{}",
-                                    waiting_label,
-                                    friendly_error(&why)
-                                );
-                            } else {
-                                result_text = format!(
-                                    "当前处于{}状态，网卡 DNS 保持自动获取（DHCP）",
-                                    waiting_label
-                                );
-                            }
-                        } else {
-                            result_text = format!(
-                                "当前处于{}状态，网卡 DNS 保持自动获取（DHCP）",
-                                waiting_label
-                            );
-                        }
-                        self.log(&format!("{}：{}", reason, result_text));
-                    } else if !local_info.running {
-                        result_text =
-                            "检测到本地 DNS 转发未运行，未自动改动网卡 DNS，请重新开启或恢复"
-                                .into();
-                        self.log(&format!("{}：{}", reason, result_text));
-                    } else {
-                        let needs_apply =
-                            managed_adapters_need_local_apply(live, local_info.ipv6.ready);
-                        let has_uplink = live_has_manageable_uplink(live);
-                        if has_uplink && !crate::captive::direct_internet_available() {
-                            // 新连上的 Wi-Fi / 休眠唤醒后处于酒店、机场等需要网页登录的网络：
-                            // 先把 DNS 交回 DHCP，让 Windows 和浏览器能打开登录页。
-                            self.note_captive_probe(false, "network_event");
-                            match self.engage_captive_fallback_locked(
-                                "captive",
-                                reason,
-                                epoch,
-                            ) {
-                                Ok(()) => {
-                                    result_text = format!(
-                                        "{}：检测到当前网络需要登录或暂时无法直连互联网，已临时改用自动 DNS（DHCP）",
-                                        reason
-                                    );
-                                    self.log(&result_text);
-                                }
-                                Err(e) => {
-                                    result_text = format!(
-                                        "检测到需要登录的网络，但自动改回 DHCP 失败：{}",
-                                        e
-                                    );
-                                    self.log(&format!("{}：{}", reason, result_text));
-                                }
-                            }
-                        } else if !has_uplink {
-                            result_text = if needs_apply {
-                                "当前没有已连接的物理网络，暂不改动网卡 DNS，等待网络连接".into()
-                            } else {
-                                "已重新检查网络适配器，当前没有已连接的物理网络".into()
-                            };
-                            self.log(&format!("{}：{}", reason, result_text));
-                        } else {
-                            let route = {
-                                let inner = self.inner.lock();
-                                inner.store.state().proxy.route()
-                            };
-                            let provider = self.transparent_target_provider();
-                            if let Err(proxy_reason) =
-                                self.local_proxy_takeover_ready(provider, &route, 1.8)
-                            {
-                                // 新网络已经能上网，但配置的本地代理 / 透明代理还没就绪：
-                                // 不能把网卡 DNS 指到 127.0.0.1，否则代理启动前网页会打不开。
-                                self.note_captive_probe(true, "network_event_proxy_not_ready");
-                                let wait_reason =
-                                    format!("{}：本地代理尚未就绪（{}）", reason, proxy_reason);
-                                match self.engage_captive_fallback_locked(
-                                    "proxy",
-                                    &wait_reason,
-                                    epoch,
-                                ) {
-                                    Ok(()) => {
-                                        result_text = format!(
-                                            "{}：检测到本地代理尚未就绪，已临时改用自动 DNS（DHCP），代理可用后会自动恢复",
-                                            reason
-                                        );
-                                        self.log(&result_text);
-                                    }
-                                    Err(e) => {
-                                        result_text = format!(
-                                            "{}：本地代理尚未就绪，且自动改回 DHCP 失败：{}",
-                                            reason, e
-                                        );
-                                        self.log(&result_text);
-                                    }
-                                }
-                            } else {
-                                self.note_captive_probe(true, "network_event");
-                                if needs_apply {
-                                    let res = {
-                                        let Some(_wg) = self.write_guard(epoch) else {
-                                            return false;
-                                        };
-                                        self.backend.apply_local_dns(local_info.ipv6.ready)
-                                    };
-                                    if self.superseded(epoch) {
-                                        return false;
-                                    }
-                                    match res {
-                                        Ok(r) if r.ok => {
-                                            snapshot_changed = true;
-                                            result_text =
-                                                "已重新检查并把受管理网卡的 DNS 同步到本地转发"
-                                                    .into();
-                                            self.log(&format!("{}：{}", reason, result_text));
-                                        }
-                                        Ok(r) => {
-                                            let why =
-                                                r.error.unwrap_or_else(|| "原因不明".into());
-                                            result_text = format!(
-                                                "重新检查完成，但同步网卡 DNS 失败：{}",
-                                                friendly_error(&why)
-                                            );
-                                            self.log(&format!("{}：{}", reason, result_text));
-                                        }
-                                        Err(e) => {
-                                            result_text = format!(
-                                                "重新检查完成，但同步网卡 DNS 失败：{}",
-                                                friendly_error(&e)
-                                            );
-                                            self.log(&format!("{}：{}", reason, result_text));
-                                        }
-                                    }
-                                } else {
-                                    result_text =
-                                        "已重新检查网络适配器，受管理网卡 DNS 正常".into();
-                                    self.log(&format!("{}：{}", reason, result_text));
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // 系统级 DoH（直连模式）保持原有逻辑。
-                    let needs_apply = provider_id
-                        .as_deref()
-                        .and_then(get_provider)
-                        .map(|p| managed_adapters_need_provider_apply(live, p))
-                        .unwrap_or(false);
-                    if needs_apply {
-                        let res = {
-                            let Some(_wg) = self.write_guard(epoch) else {
-                                return false;
-                            };
-                            if let Some(p) = provider_id.as_deref().and_then(get_provider) {
-                                self.backend.apply_provider(p, true)
-                            } else {
-                                Ok(ApplyResult {
-                                    ok: true,
-                                    ..Default::default()
-                                })
-                            }
-                        };
-                        if self.superseded(epoch) {
-                            return false;
-                        }
-                        match res {
-                            Ok(r) if r.ok => {
-                                snapshot_changed = true;
-                                result_text = format!(
-                                    "已重新检查并把受管理网卡的 DNS 同步到 {}",
-                                    provider_id
-                                        .as_deref()
-                                        .and_then(get_provider)
-                                        .map(|p| p.name)
-                                        .unwrap_or("当前服务商")
-                                );
-                                self.log(&format!("{}：{}", reason, result_text));
-                            }
-                            Ok(r) => {
-                                let why = r.error.unwrap_or_else(|| "原因不明".into());
-                                result_text = format!(
-                                    "重新检查完成，但同步网卡 DNS 失败：{}",
-                                    friendly_error(&why)
-                                );
-                                self.log(&format!("{}：{}", reason, result_text));
-                            }
-                            Err(e) => {
-                                result_text = format!(
-                                    "重新检查完成，但同步网卡 DNS 失败：{}",
-                                    friendly_error(&e)
-                                );
-                                self.log(&format!("{}：{}", reason, result_text));
-                            }
-                        }
-                    } else {
-                        result_text = "已重新检查网络适配器，受管理网卡 DNS 正常".into();
-                        self.log(&format!("{}：{}", reason, result_text));
-                    }
-                }
-            }
-        } else if auto_apply {
-            // 未启用托管：只刷新状态、重新评估警告，不改系统配置。
-            result_text = "已重新检查网络适配器（当前未启用 DNS Shield 托管）".into();
-        } else {
-            result_text = "已完成启动/重启后的网络适配器检查".into();
-        }
-
-        if snapshot_changed {
-            let Some(_wg) = self.write_guard(epoch) else {
-                return false;
-            };
-            let mut inner = self.inner.lock();
-            let st = inner.store.state_mut();
-            st.snapshot = snapshot;
-            let _ = inner.store.save();
-        }
-        if self.superseded(epoch) {
-            return false;
-        }
-        let _ = self.refresh_locked(true);
-        self.update_network_monitor_state(Some(reason), &result_text);
-        self.notify();
-        true
-    }
-
     fn bump(inner: &mut Inner) {
         inner.revision += 1;
     }
@@ -2952,6 +1878,12 @@ impl Core {
         );
         state["update"] = crate::update::status();
         state["network_monitor"] = self.network_monitor.lock().clone();
+        if state_clone.managed {
+            let label = self.link.lock().label;
+            let backup = state_clone.captive_fallback
+                && state_clone.captive_fallback_reason.as_deref() == Some("代理暂不可用，已切换到国内加密 DNS");
+            state["connectivity"] = json!(if backup && label == "online" {"backup"} else {label});
+        }
         state
     }
 
@@ -3165,11 +2097,8 @@ impl Core {
             return json!({ "ok": false, "error": "没找到正在联网的网卡，请先连上网再试" });
         }
 
-        // 如果当前处于本地 DNS 代理模式，先停止本地服务（保留最初快照）
+        // 在 Windows 成功切走之前，继续响应指向本机的请求。
         let prev_local_running = self.local_runtime_info().running;
-        if prev_local_running {
-            self.stop_local_service_only();
-        }
 
         let (was_managed, mut snapshot, prev_provider, prev_touched) = {
             let inner = self.inner.lock();
@@ -3192,9 +2121,10 @@ impl Core {
             snapshot = Some(build_snapshot(&live_before));
         }
         // 本地代理模式切换过来的：快照里没有 DoH 信息时补充当前 DoH 视图（本地模式不改 DoH）
-        let snapshot_value = snapshot
+        let mut snapshot_value = snapshot
             .clone()
             .unwrap_or_else(|| build_snapshot(&live_before));
+        append_new_adapters_to_snapshot(&mut snapshot_value, &live_before);
         let prev_provider_for_rollback = if prev_local_running {
             None
         } else {
@@ -3205,6 +2135,22 @@ impl Core {
             let Some(_write) = self.write_guard(epoch) else {
                 return Self::cancelled_by_emergency();
             };
+            {
+                let mut inner = self.inner.lock();
+                let previous = inner.store.state().clone();
+                let st = inner.store.state_mut();
+                st.snapshot = Some(snapshot_value.clone());
+                for ip in provider.all_servers() {
+                    if !st.touched_doh_servers.iter().any(|s| s == ip) {
+                        st.touched_doh_servers.push(ip.to_string());
+                    }
+                }
+                if let Err(error) = inner.store.save() {
+                    *inner.store.state_mut() = previous;
+                    return json!({"ok":false,"error":format!("无法保存 DNS 恢复信息，已取消接管：{}",error)});
+                }
+            }
+            if self.superseded(epoch) { return Self::cancelled_by_emergency(); }
             self.backend.apply_provider(provider, true)
         };
         if self.superseded(epoch) {
@@ -3273,6 +2219,13 @@ impl Core {
                 let Some(_commit) = self.write_guard(epoch) else {
                     return Self::cancelled_by_emergency();
                 };
+                if prev_local_running {
+                    if !self.simulated && self.backend.read_system()
+                        .map(|live| managed_adapters_point_local(&live)).unwrap_or(true) {
+                        return json!({"ok":false,"error":"未能确认所有网卡已切换，已保留本地监听。请重试恢复。"});
+                    }
+                    self.stop_local_service_for_emergency();
+                }
                 let mut warnings = translate_warnings(&res.warnings, provider);
                 if let Some(w) = region_warning {
                     if !warnings.contains(&w) {
@@ -3312,6 +2265,7 @@ impl Core {
                     st.applied_at = Some(now_iso());
                     st.touched_doh_servers = touched_vec;
                     st.local_proxy = None;
+                    st.remember_route();
                     st.captive_fallback = false;
                     st.captive_fallback_since = None;
                     st.captive_fallback_reason = None;
@@ -3434,12 +2388,8 @@ impl Core {
             )
         };
         let was_local_running = local_running_now;
-        let _ = touched;
         if !managed && snapshot.is_none() && !was_local_running {
             return json!({ "ok": false, "error": "当前没有可以恢复的加密 DNS 设置" });
-        }
-        if was_local_running {
-            self.stop_local_service_for_emergency();
         }
         let Some(snapshot) = snapshot else {
             return json!({
@@ -3447,7 +2397,7 @@ impl Core {
                 "error": "找不到启用前的 DNS 备份，没法自动恢复。请直接点「改回自动获取（DHCP）」把网卡 DNS 改回自动。"
             });
         };
-        let mut managed_servers: Vec<String> = Vec::new();
+        let mut managed_servers = touched;
         for pid in [managed_provider.as_deref(), active_provider.as_deref()] {
             if let Some(p) = pid.and_then(get_provider) {
                 for s in p.all_servers() {
@@ -3491,6 +2441,13 @@ impl Core {
             self.refresh_locked(true);
             self.notify();
             return json!({ "ok": false, "error": msg, "state": self.get_public_state() });
+        }
+        if was_local_running {
+            if !self.simulated && self.backend.read_system().map(|live|managed_adapters_point_local(&live)).unwrap_or(true) {
+                drop(write);
+                return json!({"ok":false,"error":"无法确认网卡已切换，已保留本地 DNS 服务。请重试恢复。"});
+            }
+            self.stop_local_service_for_emergency();
         }
         let warnings =
             self.finish_restore_common(&snapshot, &res, "restore", "已恢复启用前的 DNS 设置");
@@ -3587,10 +2544,6 @@ impl Core {
             let st = inner.store.state();
             (st.snapshot.clone(), st.touched_doh_servers.clone())
         };
-        if was_local_running {
-            // 不等待卡在上游请求里的工作线程，先落系统 DNS。
-            self.stop_local_service_for_emergency();
-        }
         let write = self.sys_write_lock.lock();
         let res = match self.backend.reset_auto(snapshot.as_ref(), &touched) {
             Ok(r) => r,
@@ -3613,6 +2566,13 @@ impl Core {
             self.refresh_locked(true);
             self.notify();
             return json!({ "ok": false, "error": msg, "state": self.get_public_state() });
+        }
+        if was_local_running {
+            if !self.simulated && self.backend.read_system().map(|live|managed_adapters_point_local(&live)).unwrap_or(true) {
+                drop(write);
+                return json!({"ok":false,"error":"无法确认网卡已切换，已保留本地 DNS 服务。请重试恢复。"});
+            }
+            self.stop_local_service_for_emergency();
         }
         let mut warnings: Vec<String> = Vec::new();
         for w in &res.warnings {
@@ -4320,6 +3280,11 @@ impl Core {
     // ---------------------------------------------------------------- 本地 DNS 代理
 
     fn stop_local_service_only(&self) {
+        if !self.simulated && self.backend.read_system()
+            .map(|live| managed_adapters_point_local(&live)).unwrap_or(true) {
+            self.log("网卡仍可能依赖本地 DNS，保留监听。");
+            return;
+        }
         let svc = {
             let mut slot = self.local.lock();
             slot.sim_running = None;
@@ -4359,6 +3324,8 @@ impl Core {
         auto_restart: bool,
         allow_in_captive: bool,
     ) {
+        let epoch = self.emergency_epoch.load(Ordering::Acquire);
+        if self.emergency_active.load(Ordering::Acquire) { return; }
         let (enabled, provider_id, mode, domestic_id, unknown_policy_raw, captive_fallback) = {
             let inner = self.inner.lock();
             let st = inner.store.state();
@@ -4444,33 +3411,9 @@ impl Core {
         // 会让系统连登录页都打不开；这时直接保持 DHCP 自动获取，等登录成功后再接管。
         let mut skip_apply_no_uplink = false;
         if !allow_in_captive {
-            let has_uplink = {
-                let inner = self.inner.lock();
-                live_has_manageable_uplink(&inner.live)
-            };
-            if has_uplink {
-                if crate::captive::direct_internet_available() {
-                    self.note_captive_probe(true, "before_local_apply");
-                } else {
-                    self.note_captive_probe(false, "before_local_apply");
-                    let epoch = self.emergency_epoch.load(Ordering::Acquire);
-                    match self.engage_captive_fallback_locked(
-                        "captive",
-                        "启动 / 恢复本地 DNS 转发时检测到当前网络需要登录或暂时无法直连互联网",
-                        epoch,
-                    ) {
-                        Ok(()) => self.log("当前网络无法直连互联网，暂不把网卡 DNS 指向 127.0.0.1，已保持自动获取（DHCP）"),
-                        Err(e) => self.log(&format!(
-                            "检测到需要登录的网络，但自动改回 DHCP 失败：{}",
-                            e
-                        )),
-                    }
-                    self.refresh_locked(true);
-                    return;
-                }
-            } else {
-                skip_apply_no_uplink = true;
-            }
+            let live = self.inner.lock().live.clone();
+            if self.wait_for_network(&live, epoch) { return }
+            skip_apply_no_uplink = !live_has_manageable_uplink(&live);
         }
         let route = {
             let inner = self.inner.lock();
@@ -4490,20 +3433,19 @@ impl Core {
                     st.captive_fallback
                         && local_wait_kind(st.captive_fallback_kind.as_deref()) == "proxy"
                 };
-                let epoch = self.emergency_epoch.load(Ordering::Acquire);
                 let wait_reason =
                     format!("启动 / 恢复本地 DNS 转发时本地代理尚未就绪（{}）", proxy_reason);
                 match self.engage_captive_fallback_locked("proxy", &wait_reason, epoch) {
                     Ok(()) => {
                         if !already_proxy_wait {
                             self.log(
-                                "本地代理尚未就绪，暂不把网卡 DNS 指向 127.0.0.1，保持自动获取（DHCP），代理可用后会自动重新启用本地 DNS 转发",
+                                "代理尚未就绪，暂不把网卡 DNS 指向本机，代理恢复后自动重试",
                             );
                         }
                     }
                     Err(e) => {
                         self.log(&format!(
-                            "检测到本地代理尚未就绪，但自动改回 DHCP 失败：{}",
+                            "代理未就绪，备用 DNS 未接管：{}",
                             e
                         ));
                         self.refresh_locked(true);
@@ -4515,6 +3457,7 @@ impl Core {
                 return;
             }
         }
+        if self.superseded(epoch) { return; }
         let started = if let Some(dom) = domestic {
             LocalDnsService::start_split(dom, provider, route, unknown_policy)
         } else {
@@ -4555,6 +3498,9 @@ impl Core {
                     self.refresh_locked(true);
                     return;
                 }
+                if !self.local_service_healthy() { return; }
+                let Some(_write) = self.write_guard(epoch) else { return };
+                if self.inner.lock().store.state().snapshot.is_none() { return; }
                 let apply_res = self.backend.apply_local_dns(ipv6_ready);
                 let apply_ok = matches!(&apply_res, Ok(r) if r.ok);
                 if !apply_ok {
@@ -4597,7 +3543,6 @@ impl Core {
                         }
                     };
                     if cleared {
-                        self.note_captive_probe(true, "recovered");
                         self.log(recovered_text);
                     }
                 }
@@ -4646,6 +3591,10 @@ impl Core {
     }
 
     pub fn set_local_proxy(&self, payload: &Value) -> Value {
+        if payload.get("enable").and_then(Value::as_bool) == Some(false)
+            && self.inner.lock().store.state().local_proxy.as_ref().is_some_and(|v|v["enabled"]==true) {
+            return self.restore();
+        }
         let ticket = match self.begin_op() {
             Ok(t) => t,
             Err(v) => return v,
@@ -4978,6 +3927,7 @@ impl Core {
                     is_split,
                     unknown_policy,
                 ));
+                st.remember_route();
                 st.push_history("apply", true, &message);
                 Self::bump(&mut inner);
                 let _ = inner.store.save();
@@ -5171,7 +4121,12 @@ impl Core {
             st.captive_fallback_reason = None;
             st.captive_fallback_kind = None;
             st.restarting = false;
-            let _ = inner.store.save();
+            if let Err(error) = inner.store.save() {
+                *inner.store.state_mut() = prev_state_snapshot.clone();
+                drop(inner);
+                self.stop_local_service_only();
+                return json!({"ok": false, "error": format!("无法保存 DNS 恢复信息，已取消接管：{}",error)});
+            }
         }
         if !self.simulated {
             crate::watchdog::ensure_running(&self.data_dir);
@@ -5186,7 +4141,11 @@ impl Core {
             return Self::cancelled_by_emergency();
         };
         // 3. 把活动网卡 DNS 指向本机 127.0.0.1；只有 IPv6 UDP/TCP 53 都监听成功才写入 ::1
-        let apply = self.backend.apply_local_dns(ipv6_ready_for_apply);
+        let apply = if self.local_service_healthy() {
+            self.backend.apply_local_dns(ipv6_ready_for_apply)
+        } else {
+            Err("本地 DNS 监听尚未就绪".into())
+        };
         let apply_ok = matches!(&apply, Ok(r) if r.ok);
         if !apply_ok {
             // 失败：恢复应用前的持久化状态，停止本地服务并尽量回滚
@@ -5275,6 +4234,7 @@ impl Core {
             st.captive_fallback_since = None;
             st.captive_fallback_reason = None;
             st.captive_fallback_kind = None;
+            st.remember_route();
             st.last_apply_warnings = warnings.clone();
         }
         drop(_write_apply);
@@ -5344,9 +4304,6 @@ impl Core {
         if let Err(e) = self.caps_check() {
             return json!({ "ok": false, "error": e });
         }
-        if running {
-            self.stop_local_service_only();
-        }
         let Some(snapshot) = snapshot else {
             // 没有快照：退回重置为自动 DHCP
             return self.reset_auto_locked();
@@ -5393,6 +4350,13 @@ impl Core {
             self.notify();
             return json!({ "ok": false, "error": msg, "state": self.get_public_state() });
         }
+        if !self.simulated && self.backend.read_system()
+            .map(|live| managed_adapters_point_local(&live)).unwrap_or(true) {
+            return json!({"ok":false,"error":"无法确认网卡已切换，已保留本地 DNS 服务。请重试恢复。"});
+        }
+        if running {
+            self.stop_local_service_only();
+        }
         let warnings = self.finish_restore_common(
             &snapshot,
             &res,
@@ -5438,11 +4402,11 @@ impl Core {
     }
 
     /// 退出前清理：若本地 DNS 代理仍在运行，则恢复原 DNS 配置（避免系统 DNS 指向已停止的本地代理）。
-    pub fn shutdown_cleanup(&self) {
+    pub fn shutdown_cleanup(&self) -> bool {
         // 不只看本地服务是否还在运行：即使本地服务已经停掉，只要网卡 DNS 仍被本程序接管
         // （例如关闭到一半或异常状态），退出时也要恢复原始 DNS，避免把系统留在 127.0.0.1。
-        let epoch = self.emergency_epoch.load(Ordering::Acquire);
-        let _ = self.local_proxy_disable_locked(epoch);
+        let (epoch, _guard) = self.begin_emergency("退出");
+        self.local_proxy_disable_locked(epoch)["ok"] == true && !self.superseded(epoch)
     }
 }
 
@@ -5895,7 +4859,7 @@ mod network_monitor_tests {
         let warnings = rt["warnings"].as_array().unwrap();
         assert!(warnings
             .iter()
-            .any(|w| w.as_str().unwrap_or("").contains("本地代理还没准备好")));
+            .any(|w| w.as_str().unwrap_or("").contains("代理暂不可用，恢复后会自动重新启用分流")));
         assert!(!warnings
             .iter()
             .any(|w| w.as_str().unwrap_or("").contains("保护失效")));
@@ -5927,6 +4891,57 @@ mod network_monitor_tests {
         assert_eq!(rt["leak_protected"], Value::Bool(false));
         assert_eq!(rt["protection_failed"], Value::Bool(true));
         let _ = provider;
+    }
+
+    #[test]
+    fn home_routes_switch_without_losing_the_other_mode_or_snapshot() {
+        let dir = std::env::temp_dir().join(format!("dns-home-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let core = Core::new(dir.clone(), dir.join("test.log").to_string_lossy().into_owned(), true);
+        let split = json!({"enable":true,"mode":"split","provider_id":"google",
+            "domestic_provider_id":"alidns","unknown_policy":"privacy"});
+        assert_eq!(core.apply_provider("dnspod")["ok"], true);
+        let snapshot = core.inner.lock().store.state().snapshot.clone();
+        assert!(snapshot.is_some());
+        assert_eq!(core.set_local_proxy(&split)["ok"], false);
+        assert_eq!(core.get_public_state()["status"]["active_provider"], "dnspod");
+        assert_eq!(core.update_proxy(&json!({"enabled":true,"type":"http","host":"127.0.0.1","port":17891}))["ok"], true);
+        assert_eq!(core.set_local_proxy(&split)["ok"], true);
+        let s = core.get_public_state();
+        assert_eq!(s["home_routes"]["split"], true);
+        assert_eq!(s["home_routes"]["single_id"], "dnspod");
+        assert_eq!(core.apply_provider("dnspod")["ok"], true);
+        let s = core.get_public_state();
+        assert_eq!(s["local_proxy"]["running"], false);
+        assert_eq!(s["home_routes"]["split"], false);
+        assert_eq!(s["status"]["active_provider"], "dnspod");
+        assert_eq!(core.inner.lock().store.state().snapshot, snapshot);
+        assert_eq!(core.restore()["ok"], true);
+        let stored = crate::store::Store::load(&dir);
+        let home = &stored.state().home_routes;
+        assert!(!stored.state().managed);
+        assert_eq!(home.single_id.as_deref(), Some("dnspod"));
+        assert_eq!(home.foreign_id.as_deref(), Some("google"));
+        assert_eq!(home.domestic_id.as_deref(), Some("alidns"));
+        assert_eq!(home.unknown_policy.as_deref(), Some("privacy"));
+    }
+
+    #[test]
+    fn unavailable_snapshot_blocks_direct_takeover() {
+        let dir = std::env::temp_dir().join(format!("dns-save-test-{}-{}",
+            std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir(&dir).unwrap();
+        let core = Core::new(dir.clone(),dir.join("test.log").to_string_lossy().into_owned(),true);
+        let tmp = dir.join(format!("state.json.tmp-{}",std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        let before = core.backend.read_system().unwrap();
+        let res = core.apply_provider("alidns");
+        assert_eq!(res["ok"],false);
+        assert!(res["error"].as_str().unwrap().contains("无法保存"),"{res}");
+        let after = core.backend.read_system().unwrap();
+        assert_eq!(before.adapters[0].ipv4,after.adapters[0].ipv4);
+        std::fs::remove_dir(&tmp).unwrap();
     }
 
     #[test]

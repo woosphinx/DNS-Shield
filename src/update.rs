@@ -304,7 +304,7 @@ pub fn open_releases() -> Value {
 }
 
 #[cfg(windows)]
-fn open_external_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -327,7 +327,7 @@ fn open_external_url(url: &str) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn open_external_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_external_url(url: &str) -> Result<(), String> {
     let (cmd, arg) = if cfg!(target_os = "macos") {
         ("open", url)
     } else {

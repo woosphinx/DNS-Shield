@@ -526,6 +526,7 @@ fn route_api(
                 None,
             )
         }
+        ("POST", "/api/network/login") => (200, json_ct.to_string(), json_bytes(&match crate::update::open_external_url(crate::connectivity::LOGIN) { Ok(()) => json!({"ok":true}), Err(e) => json!({"ok":false,"error":e}) }), None),
         ("POST", "/api/restore") => (200, json_ct.to_string(), json_bytes(&core.restore()), None),
         ("POST", "/api/reset") => (
             200,
