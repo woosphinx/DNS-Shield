@@ -1,4 +1,4 @@
-# DNS Shield v1.3.4 User Guide
+# DNS Shield v1.4.1 User Guide
 
 [简体中文](GUIDE.md) | [繁體中文（香港）](GUIDE.zh-TW.md) | **English** | [Français](GUIDE.fr.md) | [Español](GUIDE.es.md)
 
@@ -20,7 +20,7 @@ This is a step-by-step manual organized in the order you use the app. Every feat
 
 ### Launch steps
 
-1. Download `DNSShield-v1.3.4-windows-x64.zip` from GitHub Releases and extract it.
+1. Download `DNSShield-v1.4.1-windows-x64.zip` from GitHub Releases and extract it.
 2. Make sure `DNSShield.exe` and `WebView2Loader.dll` are in the **same folder**. The app will not start if the DLL is missing.
 3. Right-click `DNSShield.exe` and choose **Run as administrator**.
 4. The main window opens. Closing the window only closes the UI; the background core keeps local DNS forwarding and system DNS protection running.

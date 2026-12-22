@@ -1,4 +1,4 @@
-# DNS Shield v1.3.4 使用说明书
+# DNS Shield v1.4.1 使用说明书
 
 **简体中文** | [繁體中文（香港）](GUIDE.zh-TW.md) | [English](GUIDE.en.md) | [Français](GUIDE.fr.md) | [Español](GUIDE.es.md)
 
@@ -20,7 +20,7 @@
 
 ### 启动步骤
 
-1. 到 GitHub Releases 下载 `DNSShield-v1.3.4-windows-x64.zip` 并解压。
+1. 到 GitHub Releases 下载 `DNSShield-v1.4.1-windows-x64.zip` 并解压。
 2. 确认 `DNSShield.exe` 和 `WebView2Loader.dll` 在**同一个文件夹**里，缺少 DLL 时程序打不开。
 3. 右键 `DNSShield.exe`，选择**以管理员身份运行**。
 4. 程序启动后显示主界面；关闭窗口只会关闭界面，后台核心仍在后台继续提供本地 DNS 转发和系统 DNS 保护。
